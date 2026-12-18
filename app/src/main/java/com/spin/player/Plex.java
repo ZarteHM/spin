@@ -299,7 +299,10 @@ final class Plex {
                 HttpURLConnection h = open(c, server(c) + path, token(c), 8000);
                 int code = h.getResponseCode();
                 if (code == 401) throw new IOException("accès refusé par le serveur, reconnectez-vous");
-                if (code != 200) throw new IOException("le serveur a répondu " + code);
+                if (code != 200) {
+                    String where = path.length() > 60 ? path.substring(0, 60) + "…" : path;
+                    throw new IOException("le serveur a répondu " + code + " (" + where + ")");
+                }
                 return new JSONObject(read(h)).getJSONObject("MediaContainer");
             } catch (JSONException e) {
                 throw new IOException("réponse du serveur illisible");
@@ -366,7 +369,7 @@ final class Plex {
         List<JSONObject> md = new ArrayList<>();
         if (albumKey != null) md.addAll(metadata(get(c, "/library/metadata/" + albumKey + "/children")));
         else for (String k : musicSections(c))
-            md.addAll(metadata(get(c, "/library/sections/" + k + "/all?type=10&sort=artist,album,index")));
+            md.addAll(metadata(get(c, "/library/sections/" + k + "/all?type=10")));
         List<Track> out = new ArrayList<>();
         for (JSONObject o : md) {
             Track t = parseTrack(o);
@@ -379,7 +382,16 @@ final class Plex {
 
     /** Toute la musique du serveur, par pages, avec les genres des albums. Pour l'index de la bibliothèque. */
     static List<Track> allTracks(Context c, Progress prog) throws IOException {
-        final int page = 1000;
+        try {
+            return allTracks(c, prog, 500);
+        } catch (IOException e) {
+            // certains serveurs (petite machine, NAS) échouent sur les grosses pages : on réessaie plus petit
+            if (e.getMessage() == null || !e.getMessage().contains("répondu 5")) throw e;
+            return allTracks(c, prog, 100);
+        }
+    }
+
+    private static List<Track> allTracks(Context c, Progress prog, int page) throws IOException {
         List<Track> out = new ArrayList<>();
         for (String k : musicSections(c)) {
             java.util.Map<String, String> genres = new java.util.HashMap<>();
@@ -400,7 +412,7 @@ final class Plex {
                 if (md.size() < page) break;
             }
             for (int start = 0; ; start += page) {
-                List<JSONObject> md = metadata(get(c, "/library/sections/" + k + "/all?type=10&sort=artist,album,index&X-Plex-Container-Start=" + start + "&X-Plex-Container-Size=" + page));
+                List<JSONObject> md = metadata(get(c, "/library/sections/" + k + "/all?type=10&X-Plex-Container-Start=" + start + "&X-Plex-Container-Size=" + page));
                 for (JSONObject o : md) {
                     Track t = parseTrack(o);
                     if (t == null) continue;
