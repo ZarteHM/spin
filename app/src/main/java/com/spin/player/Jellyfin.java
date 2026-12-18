@@ -184,6 +184,47 @@ final class Jellyfin {
         return out;
     }
 
+    interface Progress { void on(int n); }
+
+    /** Toute la musique du serveur, par pages, avec les genres. Pour l'index de la bibliothèque. */
+    static List<Track> allTracks(Context c, Progress prog) throws IOException {
+        final int page = 1000;
+        List<Track> out = new ArrayList<>();
+        try {
+            for (int start = 0; ; start += page) {
+                JSONObject r = get(c, "/Users/" + uid(c) + "/Items?IncludeItemTypes=Audio&Recursive=true"
+                        + "&SortBy=Album,ParentIndexNumber,IndexNumber&Fields=Genres,AlbumArtist&StartIndex=" + start + "&Limit=" + page);
+                JSONArray a = r.getJSONArray("Items");
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject o = a.getJSONObject(i);
+                    Track t = parse(o);
+                    JSONArray g = o.optJSONArray("Genres");
+                    if (g != null && g.length() > 0) {
+                        StringBuilder b = new StringBuilder();
+                        for (int k = 0; k < g.length(); k++) { if (b.length() > 0) b.append("; "); b.append(g.optString(k)); }
+                        t.genre = b.toString();
+                    }
+                    out.add(t);
+                }
+                if (prog != null) prog.on(out.size());
+                if (a.length() < page || out.size() >= r.optInt("TotalRecordCount", Integer.MAX_VALUE)) break;
+            }
+        } catch (JSONException e) { throw new IOException("réponse du serveur illisible"); }
+        return out;
+    }
+
+    private static Track parse(JSONObject o) throws JSONException {
+        Track t = new Track(Track.JELLYFIN, o.getString("Id"));
+        t.title = o.optString("Name", "?");
+        JSONArray ar = o.optJSONArray("Artists");
+        t.artist = ar != null && ar.length() > 0 ? ar.optString(0) : o.optString("AlbumArtist", null);
+        t.album = o.optString("Album", null);
+        t.durationMs = o.optLong("RunTimeTicks", 0) / 10_000;
+        t.number = o.optInt("IndexNumber", 0);
+        t.albumRef = o.optString("AlbumId", null);
+        return t;
+    }
+
     static String streamUrl(Context c, Track t) {
         return server(c) + "/Audio/" + t.ref + "/stream?static=true&ApiKey=" + sp(c).getString("jfToken", "");
     }

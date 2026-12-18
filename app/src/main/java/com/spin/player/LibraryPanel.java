@@ -56,14 +56,16 @@ final class LibraryPanel extends LinearLayout {
         void showMenu();
     }
 
-    static final String[] TABS = {"Albums", "Artistes", "Morceaux", "Dossiers", "Jellyfin", "Plex", "File"};
-    static final int T_ALBUMS = 0, T_ARTISTS = 1, T_TRACKS = 2, T_FOLDERS = 3, T_JELLYFIN = 4, T_PLEX = 5, T_QUEUE = 6;
+    static final String[] TABS = {"Albums", "Artistes", "Morceaux", "Genres", "File"};
+    static final int T_ALBUMS = 0, T_ARTISTS = 1, T_TRACKS = 2, T_GENRES = 3, T_QUEUE = 4;
+    /** Écran Sources (dossiers et serveurs) : hors des onglets. */
+    static final int T_SOURCES = 5;
 
     /** Une ligne (ou une case de grille). */
     static final class Row {
         String title, sub, right, cover, number;
         int icon;
-        boolean action, current, round, warn;
+        boolean action, current, round, warn, section;
         Runnable click, longClick;
     }
 
@@ -105,7 +107,7 @@ final class LibraryPanel extends LinearLayout {
     private final List<TextView> tabViews = new ArrayList<>();
     private final Adapter adapter = new Adapter();
     private List<Object> shown = new ArrayList<>();
-    private int tab = T_ALBUMS;
+    private int tab = T_ALBUMS, prevTab = -1;
     private int lastQueueVersion = -1;
     private final MiniPlayer mini;
 
@@ -279,6 +281,7 @@ final class LibraryPanel extends LinearLayout {
 
     // ---------- navigation ----------
     void showTab(int t) {
+        if (t == T_SOURCES && tab != T_SOURCES) prevTab = getVisibility() == VISIBLE ? tab : -1;
         tab = t;
         for (int i = 0; i < tabViews.size(); i++) {
             TextView tv = tabViews.get(i);
@@ -294,6 +297,7 @@ final class LibraryPanel extends LinearLayout {
     int tab() { return tab; }
 
     void revealTab() {
+        if (tab >= tabViews.size()) return;
         TextView sel = tabViews.get(tab);
         getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
@@ -313,6 +317,7 @@ final class LibraryPanel extends LinearLayout {
 
     boolean back() {
         if (searchBox.getVisibility() == VISIBLE) { toggleSearch(); return true; }
+        if (stack.size() == 1 && tab == T_SOURCES && prevTab >= 0) { showTab(prevTab); return true; }
         if (stack.size() > 1) {
             stack.remove(stack.size() - 1);
             Page p = top();
@@ -328,7 +333,17 @@ final class LibraryPanel extends LinearLayout {
 
     void refresh() {
         if (stack.isEmpty()) return;
-        if (stack.size() == 1) { stack.clear(); push(root(tab)); return; }
+        if (stack.size() == 1) {
+            // on garde la position de défilement (l'index des serveurs peut arriver pendant qu'on fait défiler)
+            int first = list.getFirstVisiblePosition();
+            View v0 = list.getChildAt(0);
+            int topY = v0 == null ? 0 : v0.getTop();
+            stack.clear();
+            stack.add(root(tab));
+            render();
+            list.setSelectionFromTop(first, topY);
+            return;
+        }
         Page p = top();
         if (p.reload != null) { p.reload.run(); render(); }
     }
@@ -363,7 +378,7 @@ final class LibraryPanel extends LinearLayout {
 
     private void render() {
         Page p = top();
-        boolean nested = stack.size() > 1;
+        boolean nested = stack.size() > 1 || tab == T_SOURCES;
         title.setText(p.title);
         title.setTextSize(nested ? 20 : 30);
         title.setTypeface(nested ? Style.bold() : Style.black());
@@ -380,7 +395,7 @@ final class LibraryPanel extends LinearLayout {
             searchBtn.setVisibility(GONE);
             return;
         }
-        searchBtn.setVisibility(VISIBLE);
+        searchBtn.setVisibility(tab == T_SOURCES ? GONE : VISIBLE);
         list.setVisibility(VISIBLE);
         filter();
         list.setSelection(0);
@@ -433,17 +448,22 @@ final class LibraryPanel extends LinearLayout {
     private Page root(int t) {
         switch (t) {
             case T_TRACKS: {
-                Page p = trackPage("Morceaux", Library.all(getContext()), true, null);
+                Page p = trackPage("Morceaux", Library.everything(getContext()), true, null);
                 p.header.cover = null;
                 p.header.title = null;
                 emptyLibrary(p);
                 return p;
             }
-            case T_ALBUMS: return groupsPage("Albums", Library.albums(getContext()), true);
-            case T_ARTISTS: return groupsPage("Artistes", Library.artists(getContext()), false);
-            case T_FOLDERS: return foldersPage();
-            case T_JELLYFIN: return Jellyfin.connected(getContext()) ? jellyfinHome() : jellyfinLogin();
-            case T_PLEX: return Plex.connected(getContext()) ? plexHome() : Plex.signedIn(getContext()) ? plexServers() : plexLogin();
+            case T_ALBUMS: return albumsPage("Albums", Library.albums(getContext()), null);
+            case T_ARTISTS: return groupsPage("Artistes", Library.artists(getContext()), true);
+            case T_GENRES: {
+                Page p = groupsPage("Genres", Library.genres(getContext()), false);
+                p.empty = "Aucun genre pour l'instant.\nLes genres viennent des étiquettes de vos fichiers et de vos serveurs Jellyfin ou Plex.";
+                p.emptyIcon = R.drawable.ic_tag;
+                p.emptyAction = null;
+                return p;
+            }
+            case T_SOURCES: return sourcesPage();
             default: return queuePage();
         }
     }
@@ -451,8 +471,8 @@ final class LibraryPanel extends LinearLayout {
     private void emptyLibrary(Page p) {
         p.empty = "Votre bibliothèque est vide.\nAjoutez un dossier de musique, ou connectez Jellyfin ou Plex.";
         p.emptyIcon = R.drawable.ic_library;
-        p.emptyAction = "Ajouter un dossier";
-        p.emptyRun = host::addFolder;
+        p.emptyAction = "Ajouter de la musique";
+        p.emptyRun = () -> showTab(T_SOURCES);
     }
 
     private Row action(int icon, String title, String sub, Runnable click) {
@@ -524,28 +544,58 @@ final class LibraryPanel extends LinearLayout {
         return "loc:" + t.ref;
     }
 
-    private Page groupsPage(String title, List<Library.Group> groups, boolean albums) {
+    /** Grille d'albums ; avec un en-tête Lire / Aléatoire quand tracks n'est pas nul. */
+    private Page albumsPage(String title, List<Library.Group> groups, List<Track> tracks) {
         Page p = new Page();
         p.title = title;
-        p.grid = albums;
+        p.grid = true;
         emptyLibrary(p);
+        if (tracks != null && !tracks.isEmpty()) {
+            Header hd = new Header();
+            int n = groups.size();
+            hd.sub = n + (n > 1 ? " albums · " : " album · ") + Library.count(tracks.size());
+            hd.play = () -> { player.playList(tracks, 0, false); host.close(); };
+            hd.shuffle = () -> { player.playList(tracks, -1, true); host.close(); };
+            p.header = hd;
+        }
         for (Library.Group g : groups) {
             Row r = new Row();
             r.title = g.name;
-            r.sub = albums ? groupArtist(g) : g.sub;
-            r.cover = !g.tracks.isEmpty() ? coverKey(g.tracks.get(0)) : null;
-            r.round = !albums;
-            r.click = () -> push(trackPage(g.name, g.tracks, !albums, null));
+            r.sub = g.artist != null ? g.artist : "";
+            r.cover = coverKey(g.tracks.get(0));
+            r.click = () -> push(trackPage(g.name, g.tracks, false, null));
             r.longClick = () -> groupMenu(g.name, g.tracks);
             p.rows.add(r);
         }
         return p;
     }
 
-    private static String groupArtist(Library.Group g) {
-        String a = g.tracks.get(0).artist;
-        for (Track t : g.tracks) if (a == null || !a.equals(t.artist)) return "Artistes variés";
-        return a;
+    /** Liste d'artistes ou de genres ; chacun ouvre la grille de ses albums. */
+    private Page groupsPage(String title, List<Library.Group> groups, boolean artists) {
+        Page p = new Page();
+        p.title = title;
+        emptyLibrary(p);
+        for (Library.Group g : groups) {
+            Row r = new Row();
+            r.title = g.name;
+            r.sub = g.sub;
+            if (artists) {
+                r.cover = coverKey(g.tracks.get(0));
+                r.round = true;
+            } else {
+                r.action = true;
+                r.icon = R.drawable.ic_tag;
+            }
+            r.click = () -> {
+                List<Track> sorted = new ArrayList<>();
+                List<Library.Group> albums = Library.albums(g.tracks);
+                for (Library.Group a : albums) sorted.addAll(a.tracks);
+                push(albumsPage(g.name, albums, sorted));
+            };
+            r.longClick = () -> groupMenu(g.name, g.tracks);
+            p.rows.add(r);
+        }
+        return p;
     }
 
     private void groupMenu(String name, List<Track> tracks) {
@@ -560,23 +610,30 @@ final class LibraryPanel extends LinearLayout {
                 .show();
     }
 
-    private Page foldersPage() {
+    private Row section(String title) {
+        Row r = new Row();
+        r.title = title;
+        r.section = true;
+        return r;
+    }
+
+    private Page sourcesPage() {
+        Context c = getContext();
         Page p = new Page();
-        p.title = "Dossiers";
-        p.rows.add(action(R.drawable.ic_add, "Ajouter un dossier", "Spin parcourt aussi ses sous-dossiers", host::addFolder));
-        List<String> fs = Library.folders(getContext());
-        if (!fs.isEmpty()) p.rows.add(action(R.drawable.ic_refresh, "Rescanner", "Après avoir ajouté ou retiré des fichiers", host::rescan));
+        p.title = "Sources de musique";
+        p.rows.add(section("Dossiers du téléphone"));
+        List<String> fs = Library.folders(c);
         for (String f : fs) {
-            Row r = action(R.drawable.ic_folder, Library.folderLabel(f), "Dossier choisi · toucher pour le retirer", null);
-            r.click = () -> new AlertDialog.Builder(getContext())
+            Row r = action(R.drawable.ic_folder, Library.folderLabel(f), Library.count(Library.countIn(c, f)), null);
+            r.click = () -> new AlertDialog.Builder(c)
                     .setTitle("Retirer ce dossier ?")
                     .setMessage(Library.folderLabel(f) + "\n\nLes fichiers ne sont pas supprimés : Spin arrête simplement de les lister.")
                     .setPositiveButton("Retirer", (dl, w) -> {
-                        List<String> l = Library.folders(getContext());
+                        List<String> l = Library.folders(c);
                         l.remove(f);
-                        Library.setFolders(getContext(), l);
+                        Library.setFolders(c, l);
                         try {
-                            getContext().getContentResolver().releasePersistableUriPermission(Uri.parse(f),
+                            c.getContentResolver().releasePersistableUriPermission(Uri.parse(f),
                                     android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         } catch (Exception ignored) {}
                         host.rescan();
@@ -585,16 +642,34 @@ final class LibraryPanel extends LinearLayout {
                     .show();
             p.rows.add(r);
         }
-        for (Library.Group g : Library.folderGroups(getContext())) {
-            Row r = new Row();
-            r.title = g.name;
-            r.sub = g.sub;
-            r.cover = coverKey(g.tracks.get(0));
-            r.click = () -> push(trackPage(g.name, g.tracks, true, null));
-            r.longClick = () -> groupMenu(g.name, g.tracks);
-            p.rows.add(r);
-        }
+        p.rows.add(action(R.drawable.ic_add, "Ajouter un dossier", "Spin parcourt aussi ses sous-dossiers", host::addFolder));
+        if (!fs.isEmpty()) p.rows.add(action(R.drawable.ic_refresh, "Rescanner les dossiers",
+                player.busy != null ? player.busy : "Après avoir ajouté ou retiré des fichiers", host::rescan));
+
+        p.rows.add(section("Serveurs"));
+        p.rows.add(action(R.drawable.ic_server, "Jellyfin",
+                Jellyfin.connected(c) ? Jellyfin.serverName(c) + " · " + Servers.status(c, false) : "Non connecté · toucher pour se connecter",
+                () -> push(Jellyfin.connected(c) ? jellyfinHome() : jellyfinLogin())));
+        p.rows.add(action(R.drawable.ic_server, "Plex",
+                Plex.connected(c) ? Plex.serverName(c) + " · " + Servers.status(c, true)
+                        : Plex.signedIn(c) ? "Choisir le serveur" : "Non connecté · toucher pour se connecter",
+                () -> push(Plex.connected(c) ? plexHome() : Plex.signedIn(c) ? plexServers() : plexLogin())));
+        if (Jellyfin.connected(c) || Plex.connected(c))
+            p.rows.add(action(R.drawable.ic_refresh, "Relire les serveurs", "Spin le fait seul toutes les 30 minutes",
+                    () -> { Servers.refresh(c, true, this::indexChanged); host.toast("Lecture des serveurs…"); }));
         return p;
+    }
+
+    /** L'index des serveurs a avancé ou changé : on met à jour la page affichée. */
+    void indexChanged() {
+        if (stack.isEmpty()) return;
+        if (stack.size() == 1 && tab != T_QUEUE) refresh();
+    }
+
+    /** Après connexion ou déconnexion d'un serveur. */
+    private void serverChanged() {
+        Servers.refresh(getContext(), true, this::indexChanged);
+        if (tab == T_SOURCES) showTab(T_SOURCES);
     }
 
     private Page queuePage() {
@@ -707,8 +782,8 @@ final class LibraryPanel extends LinearLayout {
                     go.setEnabled(true);
                     go.setText("Se connecter");
                     if (fe != null) { host.toast("Jellyfin : " + fe); return; }
-                    host.toast("Connecté à " + Jellyfin.serverName(getContext()));
-                    if (tab == T_JELLYFIN) showTab(T_JELLYFIN);
+                    host.toast("Connecté à " + Jellyfin.serverName(getContext()) + " · lecture de la bibliothèque…");
+                    serverChanged();
                 });
             }, "spin-jf-login").start();
         });
@@ -720,18 +795,17 @@ final class LibraryPanel extends LinearLayout {
         Context c = getContext();
         Page p = new Page();
         p.title = Jellyfin.serverName(c);
-        p.rows.add(action(R.drawable.ic_album, "Albums", null, () -> pushAsync("Albums", true, () -> jfAlbumsRows(null))));
-        p.rows.add(action(R.drawable.ic_person, "Artistes", null, () -> pushAsync("Artistes", false, this::jfArtistRows)));
-        p.rows.add(action(R.drawable.ic_music, "Tous les morceaux", null, () -> pushTracks("Tous les morceaux", true, () -> Jellyfin.tracks(c, null))));
-        p.rows.add(action(R.drawable.ic_logout, "Se déconnecter", Jellyfin.userName(c) + " · " + Jellyfin.server(c), () -> {
+        p.rows.add(action(R.drawable.ic_server, Jellyfin.serverName(c), Jellyfin.userName(c) + " · " + Jellyfin.server(c), null));
+        p.rows.add(action(R.drawable.ic_library, "Bibliothèque", Servers.status(c, false), null));
+        p.rows.add(action(R.drawable.ic_refresh, "Relire le serveur", null,
+                () -> { Servers.refresh(c, true, this::indexChanged); host.toast("Lecture du serveur…"); back(); }));
+        p.rows.add(action(R.drawable.ic_logout, "Se déconnecter", null, () -> {
             Jellyfin.logout(c);
-            showTab(T_JELLYFIN);
+            stack.remove(stack.size() - 1);
+            serverChanged();
         }));
         return p;
     }
-
-    private interface RowsLoader { List<Row> load() throws Exception; }
-    private interface TracksLoader { List<Track> load() throws Exception; }
 
     // ---------- Plex ----------
     private Plex.Pin pin;
@@ -800,7 +874,7 @@ final class LibraryPanel extends LinearLayout {
                     if (ft != null) {
                         pin = null;
                         host.toast("Connecté à Plex");
-                        if (tab == T_PLEX) showTab(T_PLEX);
+                        if (tab == T_SOURCES) { showTab(T_SOURCES); push(plexServers()); }
                     } else if (fe != null && fe.contains("expiré")) {
                         pin = null;
                         if (pinStatus != null) pinStatus.setText("Code expiré : touchez à nouveau le bouton.");
@@ -836,7 +910,7 @@ final class LibraryPanel extends LinearLayout {
                             .setMessage(r.sub + "\n\nVérifiez que le serveur est allumé et connecté au même compte Plex que celui utilisé ici.")
                             .setPositiveButton("OK", null).show();
                     p.rows.add(r);
-                    p.rows.add(action(R.drawable.ic_refresh, "Réessayer", null, () -> showTab(T_PLEX)));
+                    p.rows.add(action(R.drawable.ic_refresh, "Réessayer", null, () -> { back(); push(plexServers()); }));
                 }
                 if (fs != null) for (Plex.Server s : fs) {
                     p.rows.add(action(R.drawable.ic_server, s.name,
@@ -845,7 +919,7 @@ final class LibraryPanel extends LinearLayout {
                 }
                 p.rows.add(action(R.drawable.ic_keyboard, "Entrer l'adresse du serveur", "Ex. : 192.168.1.20:32400", this::askPlexAddress));
                 p.rows.add(action(R.drawable.ic_logout, "Se déconnecter de Plex", "Pour vous reconnecter avec un autre compte",
-                        () -> { Plex.logout(getContext()); showTab(T_PLEX); }));
+                        () -> { Plex.logout(getContext()); serverChanged(); }));
                 if (!stack.isEmpty() && top() == p) filter();
                 new Thread(() -> {
                     String acc;
@@ -890,7 +964,7 @@ final class LibraryPanel extends LinearLayout {
                         h.post(() -> {
                             if (fe != null) new AlertDialog.Builder(getContext()).setTitle("Connexion impossible")
                                     .setMessage(fe).setPositiveButton("OK", null).show();
-                            else if (tab == T_PLEX) showTab(T_PLEX);
+                            else { host.toast("Connecté à " + Plex.serverName(getContext()) + " · lecture de la bibliothèque…"); serverChanged(); }
                         });
                     }, "spin-px-manual").start();
                 })
@@ -907,7 +981,8 @@ final class LibraryPanel extends LinearLayout {
             final String fe = err;
             h.post(() -> {
                 if (fe != null) { host.toast(fe); return; }
-                if (tab == T_PLEX) showTab(T_PLEX);
+                host.toast("Connecté à « " + s.name + " » · lecture de la bibliothèque…");
+                serverChanged();
             });
         }, "spin-px-choose").start();
     }
@@ -916,110 +991,21 @@ final class LibraryPanel extends LinearLayout {
         Context c = getContext();
         Page p = new Page();
         p.title = Plex.serverName(c);
-        p.rows.add(action(R.drawable.ic_album, "Albums", null, () -> pushAsync("Albums", true, () -> pxAlbumRows(null))));
-        p.rows.add(action(R.drawable.ic_person, "Artistes", null, () -> pushAsync("Artistes", false, this::pxArtistRows)));
-        p.rows.add(action(R.drawable.ic_music, "Tous les morceaux", null, () -> pushTracks("Tous les morceaux", true, () -> Plex.tracks(c, null))));
-        p.rows.add(action(R.drawable.ic_server, "Changer de serveur", Plex.server(c), () -> {
+        p.rows.add(action(R.drawable.ic_server, Plex.serverName(c), Plex.server(c), null));
+        p.rows.add(action(R.drawable.ic_library, "Bibliothèque", Servers.status(c, true), null));
+        p.rows.add(action(R.drawable.ic_refresh, "Relire le serveur", null,
+                () -> { Servers.refresh(c, true, this::indexChanged); host.toast("Lecture du serveur…"); back(); }));
+        p.rows.add(action(R.drawable.ic_server, "Changer de serveur", null, () -> {
             Plex.sp(c).edit().remove("pxUrl").apply();
-            showTab(T_PLEX);
+            stack.remove(stack.size() - 1);
+            push(plexServers());
         }));
-        p.rows.add(action(R.drawable.ic_logout, "Se déconnecter", null, () -> { Plex.logout(c); showTab(T_PLEX); }));
+        p.rows.add(action(R.drawable.ic_logout, "Se déconnecter", null, () -> {
+            Plex.logout(c);
+            stack.remove(stack.size() - 1);
+            serverChanged();
+        }));
         return p;
-    }
-
-    private List<Row> pxAlbumRows(String artistKey) throws Exception {
-        List<Row> rows = new ArrayList<>();
-        for (Jellyfin.Item it : Plex.albums(getContext(), artistKey)) {
-            Row r = new Row();
-            r.title = it.name;
-            r.sub = it.sub;
-            r.cover = it.thumb != null ? "px:" + it.thumb : null;
-            r.click = () -> pushTracks(it.name, false, () -> Plex.tracks(getContext(), it.id));
-            rows.add(r);
-        }
-        return rows;
-    }
-
-    private List<Row> pxArtistRows() throws Exception {
-        List<Row> rows = new ArrayList<>();
-        for (Jellyfin.Item it : Plex.artists(getContext())) {
-            Row r = new Row();
-            r.title = it.name;
-            r.cover = it.thumb != null ? "px:" + it.thumb : null;
-            r.round = true;
-            r.click = () -> pushAsync(it.name, true, () -> pxAlbumRows(it.id));
-            rows.add(r);
-        }
-        return rows;
-    }
-
-    private void pushTracks(String title, boolean showAlbum, TracksLoader loader) {
-        Page p = new Page();
-        p.title = title;
-        p.empty = "Chargement…";
-        p.emptyIcon = R.drawable.ic_music;
-        push(p);
-        new Thread(() -> {
-            List<Track> tracks = null;
-            String err = null;
-            try { tracks = loader.load(); }
-            catch (Exception e) { err = e.getMessage(); }
-            final List<Track> ft = tracks;
-            final String fe = err;
-            h.post(() -> {
-                if (ft != null) { fillTracks(p, ft, showAlbum); p.empty = "Aucun morceau."; }
-                else p.empty = "Le serveur ne répond pas" + (fe != null ? " :\n" + fe : "");
-                if (!stack.isEmpty() && top() == p) filter();
-            });
-        }, "spin-srv").start();
-    }
-
-    private void pushAsync(String title, boolean grid, RowsLoader loader) {
-        Page p = new Page();
-        p.title = title;
-        p.grid = grid;
-        p.empty = "Chargement…";
-        p.emptyIcon = grid ? R.drawable.ic_album : R.drawable.ic_person;
-        push(p);
-        new Thread(() -> {
-            List<Row> rows = null;
-            String err = null;
-            try { rows = loader.load(); }
-            catch (Exception e) { err = e.getMessage(); }
-            final List<Row> fr = rows;
-            final String fe = err;
-            h.post(() -> {
-                if (fr != null) { p.rows = fr; p.empty = "Rien sur le serveur."; }
-                else p.empty = "Le serveur ne répond pas" + (fe != null ? " :\n" + fe : "");
-                if (!stack.isEmpty() && top() == p) filter();
-            });
-        }, "spin-srv").start();
-    }
-
-    private List<Row> jfAlbumsRows(String artistId) throws Exception {
-        List<Row> rows = new ArrayList<>();
-        for (Jellyfin.Item it : Jellyfin.albums(getContext(), artistId)) {
-            Row r = new Row();
-            r.title = it.name;
-            r.sub = it.sub;
-            r.cover = "jf:" + it.id;
-            r.click = () -> pushTracks(it.name, false, () -> Jellyfin.tracks(getContext(), it.id));
-            rows.add(r);
-        }
-        return rows;
-    }
-
-    private List<Row> jfArtistRows() throws Exception {
-        List<Row> rows = new ArrayList<>();
-        for (Jellyfin.Item it : Jellyfin.artists(getContext())) {
-            Row r = new Row();
-            r.title = it.name;
-            r.cover = "jf:" + it.id;
-            r.round = true;
-            r.click = () -> pushAsync(it.name, true, () -> jfAlbumsRows(it.id));
-            rows.add(r);
-        }
-        return rows;
     }
 
     // ---------- pochettes ----------
@@ -1175,6 +1161,24 @@ final class LibraryPanel extends LinearLayout {
             v = row;
         } else hd = (Holder) v.getTag();
 
+        if (r.section) {
+            hd.title.setText(r.title.toUpperCase(Locale.FRANCE));
+            hd.title.setTextSize(12);
+            hd.title.setLetterSpacing(0.12f);
+            hd.title.setTypeface(Style.medium());
+            hd.title.setTextColor(Style.TEXT3);
+            for (View x : new View[]{hd.num, hd.art, hd.sub, hd.right, hd.more}) x.setVisibility(GONE);
+            v.setBackground(null);
+            v.setPadding(dp(20), dp(20), dp(16), dp(4));
+            v.setMinimumHeight(0);
+            v.setOnClickListener(null);
+            v.setOnLongClickListener(null);
+            v.setClickable(false);
+            return v;
+        }
+        v.setMinimumHeight(dp(64));
+        hd.title.setTextSize(16);
+        hd.title.setLetterSpacing(0);
         hd.title.setText(r.title);
         hd.title.setTextColor(r.current ? Style.accent : r.warn ? 0xFFFFB45C : Style.TEXT);
         hd.title.setTypeface(r.action || r.current ? Style.medium() : Style.regular());
@@ -1203,6 +1207,9 @@ final class LibraryPanel extends LinearLayout {
             hd.art.setImageDrawable(ic);
             hd.art.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
             hd.art.setPadding(dp(11), dp(11), dp(11), dp(11));
+            hd.art.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View view, Outline o) { o.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(12)); }
+            });
             hd.art.setClipToOutline(true);
         } else {
             hd.art.setVisibility(VISIBLE);

@@ -38,10 +38,16 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 
 ## La bibliothèque
 
-- Onglets Albums (en grille), Artistes, Morceaux, Dossiers, Jellyfin, Plex et File d'attente, avec recherche.
+- Onglets Albums (en grille), Artistes, Morceaux, Genres et File d'attente, avec recherche. Les fichiers du
+  téléphone et la musique des serveurs Jellyfin et Plex y sont mélangés : un album Plex se range à côté
+  d'un album local.
+- Artiste ou genre : la grille de ses albums, avec Lire et Aléatoire.
 - Page d'album : grande pochette, Lire, Aléatoire, morceaux numérotés.
 - Toucher un morceau lit la liste à partir de lui ; ⋮ ou appui long : lire ensuite, ajouter à la file.
 - Un mini-lecteur reste en bas : toucher pour revenir au lecteur.
+- **Sources de musique** (menu ⋮) : les dossiers du téléphone et les serveurs. Spin lit la liste de la
+  musique des serveurs à la connexion, puis la remet à jour toutes les 30 minutes quand on ouvre la bibliothèque.
+- Genres : lus dans les étiquettes des fichiers et fournis par Jellyfin (par morceau) et Plex (par album).
 
 ## Le reste
 

@@ -54,6 +54,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             refreshNowPlaying();
             refreshKeys();
             wave.invalidate();
+            // le disque s'anime seul pendant la lecture, mais il faut le réveiller quand elle démarre
+            if (player.playing() || engine.scrubbing) disc.invalidate();
             String m = player.message;
             if (m != null) { player.message = null; toast(m); }
             if (player.playing() && !PlaybackService.running) PlaybackService.start(MainActivity.this);
@@ -239,6 +241,9 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
 
         if (!handleIncoming(getIntent()) && player.current() == null) openLibrary(-1);
         autoCheckUpdates();
+        // v2.1 : les genres des fichiers déjà connus sont lus une fois
+        if (getSharedPreferences("spin", MODE_PRIVATE).getInt("libVersion", 0) < 2 && !Library.folders(this).isEmpty()) rescan();
+        Servers.refresh(this, false, library::indexChanged);
     }
 
     /** L'accent glisse en douceur vers la couleur de la nouvelle pochette. */
@@ -279,7 +284,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     // ---------- bibliothèque ----------
     private void openLibrary(int tab) {
         // bibliothèque vide : on commence par choisir un dossier
-        if (tab < 0 && Library.all(this).isEmpty() && Library.folders(this).isEmpty() && !Jellyfin.connected(this) && !Plex.connected(this)) tab = LibraryPanel.T_FOLDERS;
+        if (tab < 0 && Library.all(this).isEmpty() && Library.folders(this).isEmpty() && !Jellyfin.connected(this) && !Plex.connected(this)) tab = LibraryPanel.T_SOURCES;
+        Servers.refresh(this, false, library::indexChanged);
         if (tab >= 0 && tab != library.tab()) library.showTab(tab);
         else library.refresh();
         if (library.getVisibility() != View.VISIBLE) {
@@ -321,6 +327,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         player.busy = "Analyse";
         new Thread(() -> {
             Library.scan(this, (n, name) -> player.busy = "Analyse · " + n);
+            getSharedPreferences("spin", MODE_PRIVATE).edit().putInt("libVersion", 2).apply();
             int n = Library.all(this).size();
             h.post(() -> {
                 player.busy = null;
@@ -343,7 +350,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             List<String> fs = Library.folders(this);
             if (!fs.contains(tree.toString())) fs.add(tree.toString());
             Library.setFolders(this, fs);
-            library.showTab(LibraryPanel.T_FOLDERS);
+            library.showTab(LibraryPanel.T_SOURCES);
             rescan();
         }
     }
@@ -652,15 +659,20 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         new Sheet(this)
                 .title("Spin", "Version " + appVersion())
                 .add(R.drawable.ic_library, "Bibliothèque", () -> openLibrary(-1))
-                .add(R.drawable.ic_add, "Ajouter un dossier de musique", this::addFolder)
-                .add(R.drawable.ic_server, "Jellyfin", Jellyfin.connected(this) ? "Connecté à " + Jellyfin.serverName(this) : "Non connecté",
-                        () -> openLibrary(LibraryPanel.T_JELLYFIN))
-                .add(R.drawable.ic_server, "Plex", Plex.connected(this) ? "Connecté à " + Plex.serverName(this) : "Non connecté",
-                        () -> openLibrary(LibraryPanel.T_PLEX))
+                .add(R.drawable.ic_server, "Sources de musique", sourcesSummary(), () -> openLibrary(LibraryPanel.T_SOURCES))
                 .add(R.drawable.ic_tune, "Couleur de bande", "Effets : pleurage, souffle, lo-fi…", () -> showFx(true))
                 .add(R.drawable.ic_palette, "Couleur d'accent", Style.ACCENT_NAMES[Style.accentMode(this)], this::showAccents)
                 .add(R.drawable.ic_update, "Rechercher une mise à jour", null, () -> checkUpdates(true))
                 .show();
+    }
+
+    private String sourcesSummary() {
+        List<String> l = new ArrayList<>();
+        int f = Library.folders(this).size();
+        if (f > 0) l.add(f + (f > 1 ? " dossiers" : " dossier"));
+        if (Jellyfin.connected(this)) l.add("Jellyfin");
+        if (Plex.connected(this)) l.add("Plex");
+        return l.isEmpty() ? "Dossiers, Jellyfin, Plex" : android.text.TextUtils.join(" · ", l);
     }
 
     private void showAccents() {

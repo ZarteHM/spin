@@ -94,7 +94,8 @@ final class Library {
                 JSONObject o = a.getJSONObject(i);
                 Track t = Track.fromJson(o);
                 known.put(t.ref, t);
-                knownMod.put(t.ref, o.optLong("m"));
+                // fichiers lus avant la v2.1 : on les relit une fois pour avoir le genre
+                knownMod.put(t.ref, o.has("g") ? o.optLong("m") : -1L);
             }
         } catch (Exception ignored) {}
         List<Track> out = new ArrayList<>();
@@ -185,6 +186,8 @@ final class Library {
             String aa = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST);
             if ((t.artist == null || t.artist.isEmpty()) && aa != null) t.artist = aa;
             t.album = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM);
+            t.genre = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE);
+            if (t.genre != null && t.genre.trim().isEmpty()) t.genre = null;
             String d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
             t.durationMs = d != null ? Long.parseLong(d) : 0;
             String n = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER);
@@ -204,52 +207,81 @@ final class Library {
 
     // ---------- regroupements ----------
     static final class Group {
-        final String name; String sub; final List<Track> tracks = new ArrayList<>();
+        final String name; String sub, artist; final List<Track> tracks = new ArrayList<>();
         Group(String n) { name = n; }
     }
 
-    static List<Group> albums(Context c) {
+    /** Tous les morceaux : fichiers du téléphone et serveurs connectés. */
+    static List<Track> everything(Context c) {
+        List<Track> l = new ArrayList<>(all(c));
+        l.addAll(Servers.tracks(c));
+        sort(l);
+        return l;
+    }
+
+    /** Morceaux d'un dossier choisi. */
+    static int countIn(Context c, String tree) {
+        int n = 0;
+        for (Track t : all(c)) if (t.ref.startsWith(tree)) n++;
+        return n;
+    }
+
+    static List<Group> albums(Context c) { return albums(everything(c)); }
+
+    /** Regroupe des morceaux par album, triés par nom. */
+    static List<Group> albums(List<Track> tracks) {
         Map<String, Group> m = new LinkedHashMap<>();
-        for (Track t : all(c)) {
-            String k = t.album == null ? "?" : t.album;
+        for (Track t : tracks) {
+            String k = t.albumKey();
             Group g = m.get(k);
-            if (g == null) { g = new Group(k); m.put(k, g); }
+            if (g == null) { g = new Group(t.album == null || t.album.isEmpty() ? "Album inconnu" : t.album); m.put(k, g); }
             g.tracks.add(t);
         }
         for (Group g : m.values()) {
+            Collections.sort(g.tracks, (x, y) -> x.number != y.number ? Integer.compare(x.number, y.number) : cmp(x.title, y.title));
             String a = g.tracks.get(0).artist;
             boolean same = true;
             for (Track t : g.tracks) if (!eq(a, t.artist)) { same = false; break; }
+            g.artist = same ? a : "Artistes variés";
             g.sub = (same && a != null ? a + " · " : (same ? "" : "Artistes variés · ")) + count(g.tracks.size());
         }
-        return new ArrayList<>(m.values());
+        List<Group> l = new ArrayList<>(m.values());
+        Collections.sort(l, (x, y) -> cmp(x.name, y.name));
+        return l;
     }
 
     static List<Group> artists(Context c) {
         Map<String, Group> m = new HashMap<>();
-        for (Track t : all(c)) {
+        for (Track t : everything(c)) {
             String k = t.artist == null || t.artist.isEmpty() ? "Artiste inconnu" : t.artist;
-            Group g = m.get(k);
-            if (g == null) { g = new Group(k); m.put(k, g); }
+            Group g = m.get(k.toLowerCase(Locale.ROOT));
+            if (g == null) { g = new Group(k); m.put(k.toLowerCase(Locale.ROOT), g); }
             g.tracks.add(t);
         }
         List<Group> l = new ArrayList<>(m.values());
         Collections.sort(l, (x, y) -> cmp(x.name, y.name));
-        for (Group g : l) g.sub = count(g.tracks.size());
+        for (Group g : l) {
+            int n = albums(g.tracks).size();
+            g.sub = (n > 1 ? n + " albums · " : "") + count(g.tracks.size());
+        }
         return l;
     }
 
-    static List<Group> folderGroups(Context c) {
+    static List<Group> genres(Context c) {
         Map<String, Group> m = new HashMap<>();
-        for (Track t : all(c)) {
-            String k = t.albumRef == null ? "?" : t.albumRef;
-            Group g = m.get(k);
-            if (g == null) { g = new Group(k); m.put(k, g); }
-            g.tracks.add(t);
-        }
+        for (Track t : everything(c))
+            for (String gn : t.genres()) {
+                String k = gn.toLowerCase(Locale.ROOT);
+                Group g = m.get(k);
+                if (g == null) { g = new Group(gn); m.put(k, g); }
+                g.tracks.add(t);
+            }
         List<Group> l = new ArrayList<>(m.values());
         Collections.sort(l, (x, y) -> cmp(x.name, y.name));
-        for (Group g : l) g.sub = count(g.tracks.size());
+        for (Group g : l) {
+            int n = albums(g.tracks).size();
+            g.sub = n + (n > 1 ? " albums · " : " album · ") + count(g.tracks.size());
+        }
         return l;
     }
 

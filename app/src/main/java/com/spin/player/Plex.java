@@ -369,6 +369,53 @@ final class Plex {
             md.addAll(metadata(get(c, "/library/sections/" + k + "/all?type=10&sort=artist,album,index")));
         List<Track> out = new ArrayList<>();
         for (JSONObject o : md) {
+            Track t = parseTrack(o);
+            if (t != null) out.add(t);
+        }
+        return out;
+    }
+
+    interface Progress { void on(int n); }
+
+    /** Toute la musique du serveur, par pages, avec les genres des albums. Pour l'index de la bibliothèque. */
+    static List<Track> allTracks(Context c, Progress prog) throws IOException {
+        final int page = 1000;
+        List<Track> out = new ArrayList<>();
+        for (String k : musicSections(c)) {
+            java.util.Map<String, String> genres = new java.util.HashMap<>();
+            for (int start = 0; ; start += page) {
+                List<JSONObject> md = metadata(get(c, "/library/sections/" + k + "/all?type=9&X-Plex-Container-Start=" + start + "&X-Plex-Container-Size=" + page));
+                for (JSONObject o : md) {
+                    JSONArray g = o.optJSONArray("Genre");
+                    if (g == null || g.length() == 0) continue;
+                    StringBuilder b = new StringBuilder();
+                    for (int i = 0; i < g.length(); i++) {
+                        JSONObject go = g.optJSONObject(i);
+                        if (go == null) continue;
+                        if (b.length() > 0) b.append("; ");
+                        b.append(go.optString("tag"));
+                    }
+                    genres.put(o.optString("ratingKey"), b.toString());
+                }
+                if (md.size() < page) break;
+            }
+            for (int start = 0; ; start += page) {
+                List<JSONObject> md = metadata(get(c, "/library/sections/" + k + "/all?type=10&sort=artist,album,index&X-Plex-Container-Start=" + start + "&X-Plex-Container-Size=" + page));
+                for (JSONObject o : md) {
+                    Track t = parseTrack(o);
+                    if (t == null) continue;
+                    t.genre = genres.get(o.optString("parentRatingKey"));
+                    out.add(t);
+                }
+                if (prog != null) prog.on(out.size());
+                if (md.size() < page) break;
+            }
+        }
+        return out;
+    }
+
+    private static Track parseTrack(JSONObject o) {
+        {
             String part = null;
             JSONArray media = o.optJSONArray("Media");
             if (media != null && media.length() > 0) {
@@ -376,7 +423,7 @@ final class Plex {
                 if (parts != null && parts.length() > 0 && parts.optJSONObject(0) != null)
                     part = parts.optJSONObject(0).optString("key", null);
             }
-            if (part == null) continue;
+            if (part == null) return null;
             Track t = new Track(Track.PLEX, o.optString("ratingKey"));
             t.title = o.optString("title", "?");
             String oa = o.optString("originalTitle", "");
@@ -387,9 +434,9 @@ final class Plex {
             t.path = part;
             String th = o.optString("parentThumb", "");
             t.albumRef = !th.isEmpty() ? th : o.optString("thumb", null);
-            out.add(t);
+            if (t.albumRef == null || t.albumRef.isEmpty()) t.albumRef = "/library/metadata/" + o.optString("parentRatingKey");
+            return t;
         }
-        return out;
     }
 
     static String streamUrl(Context c, Track t) {
