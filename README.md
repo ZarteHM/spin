@@ -1,6 +1,7 @@
 # Spin
 
-Lecteur de musique Android en forme de bobine, de la même famille que [Spool](https://github.com/ZarteHM/spool).
+Lecteur de musique Android sombre et immersif, de la même famille que [Spool](https://github.com/ZarteHM/spool) :
+un disque qui tourne avec la musique, la pochette en fond, une couleur d'accent tirée de chaque album.
 Java pur, aucune dépendance.
 
 ## Écouter
@@ -19,24 +20,28 @@ Java pur, aucune dépendance.
 
 Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV…).
 
-## La bobine
+## Le lecteur
 
-- Elle tourne avec le morceau ; la bande enroulée diminue au fil de la lecture.
-- Faites-la tourner au doigt pour avancer ou reculer, avec de l'élan : lancée, elle continue puis ralentit.
-- La pochette de l'album sert d'étiquette au centre.
-- L'écran vert montre le titre, l'artiste, le temps et la forme d'onde du morceau entier :
-  touchez ou glissez dessus pour vous y placer.
+- **Le disque** tourne avec le morceau, la pochette de l'album en étiquette. Faites-le tourner au doigt
+  pour avancer ou reculer, avec de l'élan : lancé, il continue puis ralentit. Toucher le disque : lecture / pause.
+- **Le cadran** autour du disque montre l'avancement du morceau.
+- **L'onde** du morceau entier, sous le titre : touchez ou glissez dessus pour vous y placer.
+- **Le fond** est la pochette, floutée et assombrie ; **la couleur d'accent** (boutons, onde, cadran) est
+  tirée de la pochette, ou fixée dans le menu (Menthe, Corail, Ambre, Lilas, Azur, Rose).
+- Commandes : aléatoire · précédent (ou début du morceau après 3 s) · lecture/pause · suivant · répéter la file,
+  puis ce morceau.
+- **Vitesse** (pastille en bas à gauche) : toucher pour passer au cran suivant, glisser à gauche ou à droite
+  pour une vitesse continue (×0,5 à ×2), appui long pour revenir à ×1.
+- **À l'envers** : lecture à rebours.
+- **Couleur de bande** : préréglages (Neuf, Studio, Cassette, Baladeur, Radio, Lo-fi, Grenier) et molettes
+  pleurage, scintillement, saturation, souffle, lo-fi, moteur (démarrage et arrêt de la bande), bruits de mécanique.
 
-## Touches
+## La bibliothèque
 
-- ⤮ aléatoire · ⏮ précédent (ou début du morceau après 3 s) · ▶/❚❚ · ⏭ suivant · ⟲ répéter la file, puis ce morceau
-- − / + : vitesse par crans ; glisser à gauche ou à droite dessus pour une vitesse continue (×0,5 à ×2) ; appui long : ×1
-- REV : lecture à l'envers
-- FX : couleur de bande (Neuf, Studio, Cassette, Baladeur, Radio, Lo-fi, Grenier) et molettes pleurage,
-  scintillement, saturation, souffle, lo-fi, moteur (démarrage et arrêt de la bande), bruits de mécanique
-- BIBLIO : morceaux, albums, artistes, dossiers, Jellyfin, Plex, avec recherche. Toucher un morceau lit la liste
-  à partir de lui ; appui long : lire ensuite ou ajouter à la file
-- FILE : la file d'attente ; toucher pour y sauter, appui long pour retirer
+- Onglets Albums (en grille), Artistes, Morceaux, Dossiers, Jellyfin, Plex et File d'attente, avec recherche.
+- Page d'album : grande pochette, Lire, Aléatoire, morceaux numérotés.
+- Toucher un morceau lit la liste à partir de lui ; ⋮ ou appui long : lire ensuite, ajouter à la file.
+- Un mini-lecteur reste en bas : toucher pour revenir au lecteur.
 
 ## Le reste
 
@@ -44,7 +49,6 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 - Lecture en arrière-plan avec notification, écran verrouillé, boutons des écouteurs ; pause quand on
   débranche le casque ou pendant un appel.
 - La file, la position et les réglages sont retrouvés au prochain lancement.
-- 4 boîtiers : Crème, Noir, Aluminium, Rouge vintage (menu « spin ▾ »).
 - Mises à jour depuis les releases GitHub, dans l'app.
 
 ## Construire

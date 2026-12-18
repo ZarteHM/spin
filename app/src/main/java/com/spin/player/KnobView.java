@@ -4,7 +4,6 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
@@ -74,10 +73,10 @@ public class KnobView extends View {
         rf.set(cx - ar, cy - ar, cx + ar, cy + ar);
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeCap(Paint.Cap.ROUND);
-        p.setStrokeWidth(3 * d);
-        p.setColor(Theme.alpha(Theme.cur.onPanel, 0x33));
+        p.setStrokeWidth(3.5f * d);
+        p.setColor(0x1FFFFFFF);
         c.drawArc(rf, 135, 270, false, p);
-        p.setColor(0xFFE4572E);
+        p.setColor(Style.accent);
         boolean bipolar = min < 0 && max > 0;
         float n = norm();
         if (bipolar) {
@@ -90,25 +89,27 @@ public class KnobView extends View {
 
         // corps
         p.setStyle(Paint.Style.FILL);
-        p.setColor(Theme.cur.dark);
-        c.drawCircle(cx, cy, R * 0.74f, p);
-        p.setColor(0x14FFFFFF);
-        c.drawCircle(cx, cy - R * 0.06f, R * 0.6f, p);
+        p.setColor(Style.SURFACE3);
+        p.setShadowLayer(6 * d, 0, 2 * d, 0x66000000);
+        c.drawCircle(cx, cy, R * 0.72f, p);
+        p.clearShadowLayer();
+        p.setColor(0x0DFFFFFF);
+        c.drawCircle(cx, cy - R * 0.05f, R * 0.6f, p);
         // index
         double a = Math.toRadians(135 + 270 * n);
         p.setStrokeWidth(2.5f * d);
         p.setStyle(Paint.Style.STROKE);
-        p.setColor(Theme.cur.cream);
+        p.setColor(Style.TEXT);
         c.drawLine(cx + (float) Math.cos(a) * R * 0.25f, cy + (float) Math.sin(a) * R * 0.25f,
                 cx + (float) Math.cos(a) * R * 0.62f, cy + (float) Math.sin(a) * R * 0.62f, p);
         p.setStrokeCap(Paint.Cap.BUTT);
 
         // libellé ou valeur
         p.setStyle(Paint.Style.FILL);
-        p.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        p.setTypeface(Style.medium());
         p.setTextSize(10.5f * d);
         String txt = dragging && format != null ? format.of(value) : label;
-        p.setColor(dragging ? 0xFFE4572E : Theme.cur.onPanel);
+        p.setColor(dragging ? Style.accent : Style.TEXT2);
         float tw = p.measureText(txt);
         if (tw > w - 2 * d) p.setTextSize(p.getTextSize() * (w - 2 * d) / tw);
         c.drawText(txt, cx, cy + R + 14 * d, p);

@@ -7,13 +7,13 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -28,9 +28,6 @@ import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity implements LibraryPanel.Host {
-    static final int RED = 0xFFE4572E, MINT = 0xFF7CF2C2;
-    /** Couleurs du boîtier, prises dans le thème au lancement. */
-    static int BODY, GRAPHITE, CREAM, STONE, ON_STONE, ON_BODY, ON_PANEL, PANEL;
     static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
     static final float MIN_SPEED = 0.5f, MAX_SPEED = 2f;
     static volatile boolean visible;
@@ -38,20 +35,25 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
 
     private Player player;
     private AudioEngine engine;
-    private DisplayView display;
-    private ReelView reel;
-    private KeyView playKey, shufKey, repKey, revKey, fxKey;
-    private View fxPanel;
+    private BackdropView backdrop;
+    private DiscView disc;
+    private WaveSeekView wave;
+    private PlayButton playBtn;
+    private IconButton shufBtn, repBtn, revBtn, fxBtn, queueBtn, prevBtn, nextBtn;
+    private TextView titleView, artistView, contextView, speedPill;
+    private View fxSheet, scrim;
     private LibraryPanel library;
     private final Handler h = new Handler(Looper.getMainLooper());
     private float dp;
     private int lastVersion = -1;
+    private int insetTop, insetBottom;
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            display.invalidate();
-            reel.invalidate();
+            animateAccent();
+            refreshNowPlaying();
             refreshKeys();
+            wave.invalidate();
             String m = player.message;
             if (m != null) { player.message = null; toast(m); }
             if (player.playing() && !PlaybackService.running) PlaybackService.start(MainActivity.this);
@@ -66,105 +68,212 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         dp = getResources().getDisplayMetrics().density;
-        Theme.load(this);
-        Theme th = Theme.cur;
-        BODY = th.body; GRAPHITE = th.dark; CREAM = th.cream; STONE = th.stone;
-        ON_STONE = th.onStone; ON_BODY = th.onBody; ON_PANEL = th.onPanel; PANEL = th.panel;
-        getWindow().setStatusBarColor(BODY);
-        getWindow().setNavigationBarColor(BODY);
-        getWindow().getDecorView().setSystemUiVisibility(th.lightBars
-                ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+        getWindow().setStatusBarColor(0);
+        getWindow().setNavigationBarColor(0);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
 
         player = Player.init(this);
         engine = player.engine;
+        Style.accent = Style.targetAccent(this, player.coverAccent);
 
         FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(Style.BG);
+        backdrop = new BackdropView(this);
+        frame.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BODY);
-        root.setPadding(dp(18), dp(14), dp(18), dp(18));
         root.setClipToPadding(false);
 
-        // en-tête : nom (menu), bibliothèque, file d'attente
-        LinearLayout head = new LinearLayout(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand = new TextView(this);
-        brand.setText("spin ▾");
-        brand.setTextColor(ON_BODY);
-        brand.setTextSize(20);
-        brand.setLetterSpacing(0.15f);
-        brand.setTypeface(android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.NORMAL));
-        brand.setOnClickListener(v -> showMenu());
-        brand.setContentDescription("Menu de Spin v" + appVersion());
-        brand.setPadding(0, dp(6), 0, dp(6));
-        head.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
-        KeyView lib = new KeyView(this, "BIBLIO", GRAPHITE, CREAM, 0);
-        lib.setOnClickListener(v -> openLibrary(library.tab() == LibraryPanel.T_QUEUE ? LibraryPanel.T_ALBUMS : -1));
-        KeyView queue = new KeyView(this, "FILE", GRAPHITE, CREAM, 0);
-        queue.setOnClickListener(v -> openLibrary(LibraryPanel.T_QUEUE));
-        for (KeyView k : new KeyView[]{lib, queue}) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(84), dp(34));
-            lp.leftMargin = dp(8);
-            head.addView(k, lp);
-        }
-        root.addView(head, new LinearLayout.LayoutParams(-1, -2));
+        // barre du haut : bibliothèque, contexte, menu
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(8), 0, dp(8), 0);
+        IconButton down = new IconButton(this, R.drawable.ic_library, 24, "Bibliothèque");
+        down.setOnClickListener(v -> openLibrary(library.tab() == LibraryPanel.T_QUEUE ? LibraryPanel.T_ALBUMS : -1));
+        top.addView(down, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        LinearLayout ctx = new LinearLayout(this);
+        ctx.setOrientation(LinearLayout.VERTICAL);
+        ctx.setGravity(Gravity.CENTER);
+        TextView lbl = new TextView(this);
+        lbl.setText("EN LECTURE");
+        lbl.setTextSize(10.5f);
+        lbl.setLetterSpacing(0.18f);
+        lbl.setTypeface(Style.medium());
+        lbl.setTextColor(Style.TEXT3);
+        lbl.setGravity(Gravity.CENTER);
+        ctx.addView(lbl, new LinearLayout.LayoutParams(-2, -2));
+        contextView = new TextView(this);
+        contextView.setTextSize(13);
+        contextView.setTypeface(Style.medium());
+        contextView.setTextColor(Style.TEXT2);
+        contextView.setSingleLine(true);
+        contextView.setEllipsize(TextUtils.TruncateAt.END);
+        contextView.setGravity(Gravity.CENTER);
+        ctx.addView(contextView, new LinearLayout.LayoutParams(-2, -2));
+        ctx.setOnClickListener(v -> openLibrary(-1));
+        top.addView(ctx, new LinearLayout.LayoutParams(0, -2, 1));
+        IconButton more = new IconButton(this, R.drawable.ic_more, 24, "Menu de Spin v" + appVersion());
+        more.setOnClickListener(v -> showMenu());
+        top.addView(more, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        root.addView(top, new LinearLayout.LayoutParams(-1, dp(56)));
 
-        display = new DisplayView(this, player);
-        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-1, dp(150));
-        dl.topMargin = dp(10);
-        root.addView(display, dl);
+        // le disque
+        disc = new DiscView(this, engine, this::play);
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-1, 0, 1);
+        dl.setMargins(dp(12), dp(4), dp(12), 0);
+        root.addView(disc, dl);
 
-        FrameLayout stage = new FrameLayout(this);
-        reel = new ReelView(this, engine);
-        stage.addView(reel, new FrameLayout.LayoutParams(-1, -1));
-        fxPanel = buildFxPanel();
-        fxPanel.setVisibility(View.GONE);
-        FrameLayout.LayoutParams fl = new FrameLayout.LayoutParams(-1, -1);
-        fl.leftMargin = fl.rightMargin = dp(14);
-        stage.addView(fxPanel, fl);
-        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, 0, 1);
-        rl.leftMargin = rl.rightMargin = -dp(14);
-        rl.topMargin = dp(4);
-        rl.bottomMargin = dp(4);
-        root.addView(stage, rl);
+        // titre et artiste
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setPadding(dp(28), dp(12), dp(28), 0);
+        titleView = new TextView(this);
+        titleView.setTextSize(23);
+        titleView.setTypeface(Style.bold());
+        titleView.setTextColor(Style.TEXT);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+        titleView.setMarqueeRepeatLimit(-1);
+        titleView.setHorizontalFadingEdgeEnabled(true);
+        titleView.setSelected(true);
+        info.addView(titleView);
+        artistView = new TextView(this);
+        artistView.setTextSize(16);
+        artistView.setTextColor(Style.TEXT2);
+        artistView.setSingleLine(true);
+        artistView.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, -2);
+        al.topMargin = dp(2);
+        info.addView(artistView, al);
+        info.setOnClickListener(v -> openLibrary(LibraryPanel.T_QUEUE));
+        root.addView(info, new LinearLayout.LayoutParams(-1, -2));
+
+        // l'onde
+        wave = new WaveSeekView(this, player);
+        LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, dp(68));
+        wl.setMargins(dp(28), dp(16), dp(28), 0);
+        root.addView(wave, wl);
 
         // transport
-        LinearLayout r1 = row();
-        shufKey = key(r1, "⤮", STONE, ON_STONE, MINT, 0.8f);
-        shufKey.setOnClickListener(v -> { player.setShuffle(!player.shuffle); toast(player.shuffle ? "Aléatoire" : "Dans l'ordre"); });
-        KeyView prev = key(r1, "⏮", GRAPHITE, CREAM, 0, 1);
-        prev.setOnClickListener(v -> { reel.stopSpin(); player.prev(); });
-        playKey = key(r1, "▶", GRAPHITE, CREAM, MINT, 1.4f);
-        playKey.setOnClickListener(v -> play());
-        KeyView next = key(r1, "⏭", GRAPHITE, CREAM, 0, 1);
-        next.setOnClickListener(v -> { reel.stopSpin(); player.next(); });
-        repKey = key(r1, "⟲", STONE, ON_STONE, MINT, 0.8f);
-        repKey.setOnClickListener(v -> {
+        LinearLayout tr = new LinearLayout(this);
+        tr.setGravity(Gravity.CENTER);
+        tr.setPadding(dp(16), 0, dp(16), 0);
+        shufBtn = new IconButton(this, R.drawable.ic_shuffle, 24, "Aléatoire");
+        shufBtn.setOnClickListener(v -> { player.setShuffle(!player.shuffle); toast(player.shuffle ? "Aléatoire" : "Dans l'ordre"); });
+        prevBtn = new IconButton(this, R.drawable.ic_prev, 34, "Précédent");
+        prevBtn.setOnClickListener(v -> { disc.stopSpin(); player.prev(); });
+        playBtn = new PlayButton(this);
+        playBtn.setOnClickListener(v -> play());
+        nextBtn = new IconButton(this, R.drawable.ic_next, 34, "Suivant");
+        nextBtn.setOnClickListener(v -> { disc.stopSpin(); player.next(); });
+        repBtn = new IconButton(this, R.drawable.ic_repeat, 24, "Répéter");
+        repBtn.setOnClickListener(v -> {
             player.cycleRepeat();
             toast(player.repeat == Player.REPEAT_ALL ? "Répéter la file" : player.repeat == Player.REPEAT_ONE ? "Répéter ce morceau" : "Sans répétition");
         });
-        root.addView(r1, rowLp(64));
+        tr.addView(shufBtn, new LinearLayout.LayoutParams(0, dp(56), 1));
+        tr.addView(prevBtn, new LinearLayout.LayoutParams(0, dp(64), 1));
+        tr.addView(playBtn, new LinearLayout.LayoutParams(dp(96), dp(96)));
+        tr.addView(nextBtn, new LinearLayout.LayoutParams(0, dp(64), 1));
+        tr.addView(repBtn, new LinearLayout.LayoutParams(0, dp(56), 1));
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
+        tl.topMargin = dp(6);
+        root.addView(tr, tl);
 
-        // vitesse et effets
-        LinearLayout r2 = row();
-        KeyView slow = key(r2, "−", STONE, ON_STONE, 0, 1);
-        KeyView fast = key(r2, "+", STONE, ON_STONE, 0, 1);
-        varispeed(slow, -1);
-        varispeed(fast, 1);
-        revKey = key(r2, "REV", STONE, ON_STONE, MINT, 1);
-        revKey.setOnClickListener(v -> engine.reverse = !engine.reverse);
-        fxKey = key(r2, "FX", GRAPHITE, CREAM, MINT, 1);
-        fxKey.setOnClickListener(v -> fxPanel.setVisibility(fxPanel.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
-        root.addView(r2, rowLp(48));
+        // vitesse, sens, effets, file
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setGravity(Gravity.CENTER_VERTICAL);
+        bottom.setPadding(dp(24), 0, dp(16), 0);
+        speedPill = new TextView(this);
+        speedPill.setTextSize(13);
+        speedPill.setTypeface(Style.medium());
+        speedPill.setFontFeatureSettings("tnum");
+        speedPill.setGravity(Gravity.CENTER);
+        speedPill.setPadding(dp(14), 0, dp(14), 0);
+        speedPill.setBackground(Style.round(0x1AFFFFFF, dp(16)));
+        speedPill.setContentDescription("Vitesse : toucher pour changer, glisser pour régler, appui long pour revenir à 1");
+        varispeed(speedPill);
+        bottom.addView(speedPill, new LinearLayout.LayoutParams(-2, dp(32)));
+        bottom.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        revBtn = new IconButton(this, R.drawable.ic_reverse, 22, "Lecture à l'envers");
+        revBtn.setOnClickListener(v -> { engine.reverse = !engine.reverse; toast(engine.reverse ? "À l'envers" : "À l'endroit"); });
+        fxBtn = new IconButton(this, R.drawable.ic_tune, 22, "Effets de bande");
+        fxBtn.setOnClickListener(v -> showFx(true));
+        queueBtn = new IconButton(this, R.drawable.ic_queue, 22, "File d'attente");
+        queueBtn.setOnClickListener(v -> openLibrary(LibraryPanel.T_QUEUE));
+        for (IconButton ib : new IconButton[]{revBtn, fxBtn, queueBtn}) {
+            ib.setColor(Style.TEXT2);
+            bottom.addView(ib, new LinearLayout.LayoutParams(dp(52), dp(52)));
+        }
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
+        bl.setMargins(0, dp(4), 0, dp(12));
+        root.addView(bottom, bl);
 
         frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
+
+        // panneau des effets
+        scrim = new View(this);
+        scrim.setBackgroundColor(0x99000000);
+        scrim.setOnClickListener(v -> showFx(false));
+        scrim.setVisibility(View.GONE);
+        frame.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
+        fxSheet = buildFxPanel();
+        fxSheet.setVisibility(View.GONE);
+        frame.addView(fxSheet, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
         library = new LibraryPanel(this, player, this);
         library.setVisibility(View.GONE);
         frame.addView(library, new FrameLayout.LayoutParams(-1, -1));
+
+        frame.setOnApplyWindowInsetsListener((v, ins) -> {
+            insetTop = ins.getSystemWindowInsetTop();
+            insetBottom = ins.getSystemWindowInsetBottom();
+            root.setPadding(0, insetTop + dp(4), 0, insetBottom);
+            fxSheet.setPadding(dp(16), dp(8), dp(16), insetBottom + dp(16));
+            library.setInsets(insetTop, insetBottom);
+            return ins.consumeSystemWindowInsets();
+        });
         setContentView(frame);
 
         if (!handleIncoming(getIntent()) && player.current() == null) openLibrary(-1);
         autoCheckUpdates();
+    }
+
+    /** L'accent glisse en douceur vers la couleur de la nouvelle pochette. */
+    private void animateAccent() {
+        int target = Style.targetAccent(this, player.coverAccent);
+        int cur = Style.accent;
+        if (cur == target) return;
+        int next = Style.mix(cur, target, 0.14f);
+        if (next == cur || Math.abs(android.graphics.Color.red(next) - android.graphics.Color.red(target))
+                + Math.abs(android.graphics.Color.green(next) - android.graphics.Color.green(target))
+                + Math.abs(android.graphics.Color.blue(next) - android.graphics.Color.blue(target)) < 6) next = target;
+        Style.accent = next;
+        disc.invalidate();
+        playBtn.invalidate();
+        backdrop.invalidate();
+        for (IconButton ib : new IconButton[]{shufBtn, repBtn, revBtn, fxBtn}) ib.invalidate();
+    }
+
+    private void refreshNowPlaying() {
+        if (player.version == lastVersion) return;
+        lastVersion = player.version;
+        Track t = player.current();
+        backdrop.setImage(player.backdrop);
+        disc.invalidate();
+        if (t == null) {
+            titleView.setText("Rien en lecture");
+            artistView.setText("Choisissez un album dans la bibliothèque");
+            contextView.setText("Spin");
+            return;
+        }
+        if (!t.title.contentEquals(titleView.getText())) titleView.setText(t.title);
+        artistView.setText(t.artist != null && !t.artist.isEmpty() ? t.artist : "Artiste inconnu");
+        String src = t.kind == Track.JELLYFIN ? "Jellyfin" : t.kind == Track.PLEX ? "Plex" : null;
+        String alb = t.album != null && !t.album.isEmpty() ? t.album : null;
+        contextView.setText(alb != null ? alb + (src != null ? "  ·  " + src : "") : src != null ? src : "Mes fichiers");
     }
 
     // ---------- bibliothèque ----------
@@ -173,11 +282,24 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         if (tab < 0 && Library.all(this).isEmpty() && Library.folders(this).isEmpty() && !Jellyfin.connected(this) && !Plex.connected(this)) tab = LibraryPanel.T_FOLDERS;
         if (tab >= 0 && tab != library.tab()) library.showTab(tab);
         else library.refresh();
-        library.setVisibility(View.VISIBLE);
+        if (library.getVisibility() != View.VISIBLE) {
+            library.setVisibility(View.VISIBLE);
+            library.setTranslationY(dp(60));
+            library.setAlpha(0f);
+            library.animate().translationY(0).alpha(1f).setDuration(260)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).withEndAction(null).start();
+        }
+        library.tick();
         library.revealTab();
     }
 
-    @Override public void close() { library.setVisibility(View.GONE); }
+    @Override
+    public void close() {
+        if (library.getVisibility() != View.VISIBLE) return;
+        library.animate().translationY(dp(60)).alpha(0f).setDuration(200)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
+                .withEndAction(() -> library.setVisibility(View.GONE)).start();
+    }
 
     @Override
     public void openUrl(String url) {
@@ -196,13 +318,13 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     @Override
     public void rescan() {
         if (player.busy != null) return;
-        player.busy = "SCAN";
+        player.busy = "Analyse";
         new Thread(() -> {
-            Library.scan(this, (n, name) -> player.busy = "SCAN " + n);
+            Library.scan(this, (n, name) -> player.busy = "Analyse · " + n);
             int n = Library.all(this).size();
             h.post(() -> {
                 player.busy = null;
-                toast(n + " morceaux dans la bibliothèque");
+                toast(Library.count(n) + " dans la bibliothèque");
                 library.refresh();
             });
         }, "spin-scan").start();
@@ -291,26 +413,32 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     }
 
     private void refreshKeys() {
-        playKey.setLabel(player.playing() ? "❚❚" : "▶");
-        playKey.setActive(player.playing());
-        shufKey.setActive(player.shuffle);
-        repKey.setActive(player.repeat != Player.REPEAT_OFF);
-        repKey.setLabel(player.repeat == Player.REPEAT_ONE ? "⟲1" : "⟲");
-        revKey.setActive(engine.reverse);
-        fxKey.setActive(fxPanel.getVisibility() == View.VISIBLE || engine.fxWow + engine.fxFlutter + engine.fxSat + engine.fxHiss + engine.fxLofi > 0.01f);
+        playBtn.setPlaying(player.playing());
+        shufBtn.setActive(player.shuffle);
+        repBtn.setActive(player.repeat != Player.REPEAT_OFF);
+        repBtn.setIcon(player.repeat == Player.REPEAT_ONE ? R.drawable.ic_repeat_one : R.drawable.ic_repeat);
+        revBtn.setActive(engine.reverse);
+        fxBtn.setActive(engine.fxWow + engine.fxFlutter + engine.fxSat + engine.fxHiss + engine.fxLofi > 0.01f);
+        boolean has = !player.queue().isEmpty();
+        prevBtn.setEnabled(has);
+        nextBtn.setEnabled(has);
+        String sp = String.format(Locale.FRANCE, "%.2f×", engine.speed);
+        if (!sp.contentEquals(speedPill.getText())) speedPill.setText(sp);
+        boolean odd = Math.abs(engine.speed - 1f) > 0.004f;
+        speedPill.setTextColor(odd ? Style.accent : Style.TEXT2);
     }
 
-    private void changeSpeed(int dir) {
-        float sp = engine.speed, next = sp;
-        if (dir > 0) { for (float v : SPEEDS) if (v > sp + 0.001f) { next = v; break; } }
-        else for (int i = SPEEDS.length - 1; i >= 0; i--) if (SPEEDS[i] < sp - 0.001f) { next = SPEEDS[i]; break; }
+    /** Cran suivant ; après 2× on revient à 0,5×. */
+    private void changeSpeed() {
+        float sp = engine.speed, next = SPEEDS[0];
+        for (float v : SPEEDS) if (v > sp + 0.001f) { next = v; break; }
         engine.speed = next;
     }
 
-    /** Toucher = un cran ; glisser à gauche/droite sur − ou + = vitesse continue. */
+    /** Toucher = cran suivant ; glisser à gauche/droite = vitesse continue ; appui long = 1×. */
     @SuppressWarnings("ClickableViewAccessibility")
-    private void varispeed(KeyView k, int dir) {
-        k.setOnClickListener(v -> changeSpeed(dir));
+    private void varispeed(TextView k) {
+        k.setOnClickListener(v -> changeSpeed());
         k.setOnLongClickListener(v -> { engine.speed = 1f; toast("Vitesse normale"); return true; });
         final float slop = dp(10), span = dp(160);
         k.setOnTouchListener(new View.OnTouchListener() {
@@ -378,71 +506,114 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     private View buildFxPanel() {
         LinearLayout pnl = new LinearLayout(this);
         pnl.setOrientation(LinearLayout.VERTICAL);
-        pnl.setPadding(dp(12), dp(10), dp(12), dp(10));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(PANEL);
-        bg.setCornerRadius(dp(18));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(Style.SURFACE);
+        float r = dp(28);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
         pnl.setBackground(bg);
+        pnl.setElevation(dp(16));
         pnl.setClickable(true);
 
-        pnl.addView(section("COULEUR DE BANDE"));
+        View handle = new View(this);
+        handle.setBackground(Style.round(0x33FFFFFF, dp(2)));
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(dp(36), dp(4));
+        hl.gravity = Gravity.CENTER_HORIZONTAL;
+        hl.bottomMargin = dp(12);
+        pnl.addView(handle, hl);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = new TextView(this);
+        t.setText("Couleur de bande");
+        t.setTextSize(20);
+        t.setTypeface(Style.bold());
+        t.setTextColor(Style.TEXT);
+        t.setPadding(dp(4), 0, 0, 0);
+        head.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        IconButton close = new IconButton(this, R.drawable.ic_close, 22, "Fermer");
+        close.setColor(Style.TEXT2);
+        close.setOnClickListener(v -> showFx(false));
+        head.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        pnl.addView(head);
+
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
+        hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setGravity(Gravity.CENTER_VERTICAL);
         for (Profile pr : PROFILES) {
-            TextView t = new TextView(this);
-            t.setText(pr.name);
-            t.setTextSize(13);
-            t.setGravity(Gravity.CENTER);
-            t.setPadding(dp(14), 0, dp(14), 0);
-            t.setOnClickListener(v -> applyProfile(pr));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(30));
-            lp.rightMargin = dp(6);
-            chipRow.addView(t, lp);
-            chips.add(t);
+            TextView c = new TextView(this);
+            c.setText(pr.name);
+            c.setTextSize(14);
+            c.setTypeface(Style.medium());
+            c.setGravity(Gravity.CENTER);
+            c.setPadding(dp(16), 0, dp(16), 0);
+            c.setOnClickListener(v -> applyProfile(pr));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(36));
+            lp.rightMargin = dp(8);
+            chipRow.addView(c, lp);
+            chips.add(c);
         }
         hs.addView(chipRow, new FrameLayout.LayoutParams(-2, -1));
-        pnl.addView(hs, new LinearLayout.LayoutParams(-1, dp(36)));
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, dp(40));
+        cl.topMargin = dp(8);
+        cl.bottomMargin = dp(12);
+        pnl.addView(hs, cl);
 
-        LinearLayout k1 = new LinearLayout(this);
-        fxKnobs[0] = new KnobView(this, "PLEURAGE", 0, 1, 0, engine.fxWow).format(this::pct).onChange(v -> { engine.fxWow = v; fxChanged(); });
-        fxKnobs[1] = new KnobView(this, "SCINTIL.", 0, 1, 0, engine.fxFlutter).format(this::pct).onChange(v -> { engine.fxFlutter = v; fxChanged(); });
-        fxKnobs[2] = new KnobView(this, "SATUR.", 0, 1, 0, engine.fxSat).format(this::pct).onChange(v -> { engine.fxSat = v; fxChanged(); });
-        fxKnobs[3] = new KnobView(this, "SOUFFLE", 0, 1, 0, engine.fxHiss).format(this::pct).onChange(v -> { engine.fxHiss = v; fxChanged(); });
-        fxKnobs[4] = new KnobView(this, "LO-FI", 0, 1, 0, engine.fxLofi).format(this::pct).onChange(v -> { engine.fxLofi = v; fxChanged(); });
-        fxKnobs[5] = new KnobView(this, "MOTEUR", 0, 1, 0.05f, engine.fxMotor)
+        fxKnobs[0] = new KnobView(this, "Pleurage", 0, 1, 0, engine.fxWow).format(this::pct).onChange(v -> { engine.fxWow = v; fxChanged(); });
+        fxKnobs[1] = new KnobView(this, "Scintil.", 0, 1, 0, engine.fxFlutter).format(this::pct).onChange(v -> { engine.fxFlutter = v; fxChanged(); });
+        fxKnobs[2] = new KnobView(this, "Saturation", 0, 1, 0, engine.fxSat).format(this::pct).onChange(v -> { engine.fxSat = v; fxChanged(); });
+        fxKnobs[3] = new KnobView(this, "Souffle", 0, 1, 0, engine.fxHiss).format(this::pct).onChange(v -> { engine.fxHiss = v; fxChanged(); });
+        fxKnobs[4] = new KnobView(this, "Lo-fi", 0, 1, 0, engine.fxLofi).format(this::pct).onChange(v -> { engine.fxLofi = v; fxChanged(); });
+        fxKnobs[5] = new KnobView(this, "Moteur", 0, 1, 0.05f, engine.fxMotor)
                 .format(v -> String.format(Locale.ROOT, "%.2f s", 0.006 + v * 0.9)).onChange(v -> { engine.fxMotor = v; fxChanged(); });
-        for (int i = 0; i < 3; i++) addKnob(k1, fxKnobs[i]);
-        pnl.addView(k1, new LinearLayout.LayoutParams(-1, 0, 1));
+        KnobView meca = new KnobView(this, "Méca", 0, 1, 0.25f, engine.meca).format(this::pct)
+                .onChange(v -> { engine.meca = v; player.saveSettings(); });
+        LinearLayout k1 = new LinearLayout(this);
+        for (int i = 0; i < 4; i++) addKnob(k1, fxKnobs[i]);
+        pnl.addView(k1, new LinearLayout.LayoutParams(-1, dp(92)));
         LinearLayout k2 = new LinearLayout(this);
-        for (int i = 3; i < 6; i++) addKnob(k2, fxKnobs[i]);
-        addKnob(k2, new KnobView(this, "MÉCA", 0, 1, 0.25f, engine.meca).format(this::pct)
-                .onChange(v -> { engine.meca = v; player.saveSettings(); }));
-        pnl.addView(k2, new LinearLayout.LayoutParams(-1, 0, 1));
+        k2.setGravity(Gravity.CENTER_HORIZONTAL);
+        k2.setWeightSum(4);
+        addKnob(k2, fxKnobs[4]);
+        addKnob(k2, fxKnobs[5]);
+        addKnob(k2, meca);
+        LinearLayout.LayoutParams k2l = new LinearLayout.LayoutParams(-1, dp(92));
+        k2l.topMargin = dp(8);
+        pnl.addView(k2, k2l);
 
         TextView foot = new TextView(this);
-        foot.setText("Glissez une molette vers le haut ou le bas · double-touchez pour la remettre à zéro · MOTEUR : temps de démarrage et d'arrêt de la bande · MÉCA : bruit des touches et de la bobine · Spin v" + appVersion());
-        foot.setTextSize(10);
-        foot.setTextColor(Theme.alpha(ON_PANEL, 0x99));
+        foot.setText("Glissez une molette vers le haut ou le bas, double-touchez pour la remettre à zéro. Moteur : démarrage et arrêt de la bande. Méca : bruit du disque sous le doigt.");
+        foot.setTextSize(12);
+        foot.setLineSpacing(0, 1.15f);
+        foot.setTextColor(Style.TEXT3);
         foot.setGravity(Gravity.CENTER);
+        foot.setPadding(dp(8), dp(16), dp(8), 0);
         pnl.addView(foot, new LinearLayout.LayoutParams(-1, -2));
         refreshChips();
         return pnl;
     }
 
-    private String pct(float v) { return Math.round(v * 100) + " %"; }
-
-    private TextView section(String t) {
-        TextView tv = new TextView(this);
-        tv.setText(t);
-        tv.setTextSize(11);
-        tv.setLetterSpacing(0.12f);
-        tv.setTextColor(ON_PANEL);
-        tv.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
-        tv.setPadding(dp(4), dp(4), 0, dp(2));
-        return tv;
+    private void showFx(boolean show) {
+        if (show == (fxSheet.getVisibility() == View.VISIBLE)) return;
+        if (show) {
+            refreshChips();
+            scrim.setVisibility(View.VISIBLE);
+            scrim.setAlpha(0f);
+            scrim.animate().alpha(1f).setDuration(220).start();
+            fxSheet.setVisibility(View.VISIBLE);
+            fxSheet.setTranslationY(dp(500));
+            fxSheet.animate().translationY(0).setDuration(320)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(2.2f)).start();
+        } else {
+            scrim.animate().alpha(0f).setDuration(200).withEndAction(() -> scrim.setVisibility(View.GONE)).start();
+            fxSheet.animate().translationY(fxSheet.getHeight() + dp(20)).setDuration(220)
+                    .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
+                    .withEndAction(() -> fxSheet.setVisibility(View.GONE)).start();
+        }
     }
+
+    private String pct(float v) { return Math.round(v * 100) + " %"; }
 
     private void addKnob(LinearLayout row, KnobView k) {
         row.addView(k, new LinearLayout.LayoutParams(0, -1, 1));
@@ -469,49 +640,40 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         for (int i = 0; i < chips.size(); i++) {
             boolean on = true;
             for (int k = 0; k < 6; k++) if (Math.abs(cur[k] - PROFILES[i].v[k]) > 0.005f) { on = false; break; }
-            GradientDrawable g = new GradientDrawable();
-            g.setCornerRadius(dp(15));
-            g.setColor(on ? GRAPHITE : STONE);
-            chips.get(i).setBackground(g);
-            chips.get(i).setTextColor(on ? CREAM : ON_STONE);
+            TextView c = chips.get(i);
+            c.setBackground(Style.ripple(on ? Style.round(Style.accent, dp(18)) : Style.round(Style.SURFACE3, dp(18)), dp(18)));
+            c.setTextColor(on ? Style.onAccent(Style.accent) : Style.TEXT);
         }
     }
 
     // ---------- menu ----------
-    private void showMenu() {
-        String[] items = {
-                "Bibliothèque…",
-                "Ajouter un dossier de musique…",
-                "Jellyfin…" + (Jellyfin.connected(this) ? "  (" + Jellyfin.serverName(this) + ")" : ""),
-                "Plex…" + (Plex.connected(this) ? "  (" + Plex.serverName(this) + ")" : ""),
-                "Boîtier…  (" + Theme.cur.name + ")",
-                "Vérifier les mises à jour  (v" + appVersion() + ")",
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("Spin")
-                .setItems(items, (d, which) -> {
-                    switch (which) {
-                        case 0: openLibrary(-1); break;
-                        case 1: addFolder(); break;
-                        case 2: openLibrary(LibraryPanel.T_JELLYFIN); break;
-                        case 3: openLibrary(LibraryPanel.T_PLEX); break;
-                        case 4: showThemes(); break;
-                        default: checkUpdates(true);
-                    }
-                })
+    @Override
+    public void showMenu() {
+        new Sheet(this)
+                .title("Spin", "Version " + appVersion())
+                .add(R.drawable.ic_library, "Bibliothèque", () -> openLibrary(-1))
+                .add(R.drawable.ic_add, "Ajouter un dossier de musique", this::addFolder)
+                .add(R.drawable.ic_server, "Jellyfin", Jellyfin.connected(this) ? "Connecté à " + Jellyfin.serverName(this) : "Non connecté",
+                        () -> openLibrary(LibraryPanel.T_JELLYFIN))
+                .add(R.drawable.ic_server, "Plex", Plex.connected(this) ? "Connecté à " + Plex.serverName(this) : "Non connecté",
+                        () -> openLibrary(LibraryPanel.T_PLEX))
+                .add(R.drawable.ic_tune, "Couleur de bande", "Effets : pleurage, souffle, lo-fi…", () -> showFx(true))
+                .add(R.drawable.ic_palette, "Couleur d'accent", Style.ACCENT_NAMES[Style.accentMode(this)], this::showAccents)
+                .add(R.drawable.ic_update, "Rechercher une mise à jour", null, () -> checkUpdates(true))
                 .show();
     }
 
-    private void showThemes() {
-        String[] names = new String[Theme.ALL.length];
-        for (int i = 0; i < names.length; i++) names[i] = Theme.ALL[i].name;
-        new AlertDialog.Builder(this)
-                .setTitle("Boîtier")
-                .setSingleChoiceItems(names, Theme.index(), (d, which) -> {
-                    d.dismiss();
-                    if (which != Theme.index()) { Theme.save(this, which); recreate(); }
-                })
-                .show();
+    private void showAccents() {
+        Sheet sh = new Sheet(this).title("Couleur d'accent", "Celle des boutons, de l'onde et du cadran");
+        int cur = Style.accentMode(this);
+        for (int i = 0; i < Style.ACCENTS.length; i++) {
+            final int which = i;
+            sh.swatch(Style.ACCENTS[i], Style.ACCENT_NAMES[i], i == cur, () -> {
+                Style.setAccentMode(this, which);
+                library.refresh();
+            });
+        }
+        sh.show();
     }
 
     // ---------- mises à jour ----------
@@ -568,11 +730,11 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
             return;
         }
-        player.busy = "MAJ 0%";
+        player.busy = "Mise à jour 0 %";
         new Thread(() -> {
             try {
-                Updater.downloadAndInstall(this, r, f -> player.busy = "MAJ " + Math.round(f * 100) + "%");
-                player.busy = "INSTALLATION";
+                Updater.downloadAndInstall(this, r, f -> player.busy = "Mise à jour " + Math.round(f * 100) + " %");
+                player.busy = "Installation";
             } catch (Exception e) {
                 player.busy = null;
                 final String m = e.getMessage();
@@ -598,34 +760,13 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     }
 
     // ---------- outils ----------
-    private LinearLayout row() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.HORIZONTAL);
-        return l;
-    }
-
-    private LinearLayout.LayoutParams rowLp(int hDp) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(hDp));
-        lp.topMargin = dp(8);
-        return lp;
-    }
-
-    private KeyView key(LinearLayout row, String label, int color, int text, int led, float weight) {
-        KeyView k = new KeyView(this, label, color, text, led);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, weight);
-        lp.leftMargin = dp(4);
-        lp.rightMargin = dp(4);
-        row.addView(k, lp);
-        return k;
-    }
-
     @Override
     public void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
 
     @Override
     public void onBackPressed() {
         if (library.getVisibility() == View.VISIBLE) { library.back(); return; }
-        if (fxPanel.getVisibility() == View.VISIBLE) { fxPanel.setVisibility(View.GONE); return; }
+        if (fxSheet.getVisibility() == View.VISIBLE) { showFx(false); return; }
         moveTaskToBack(true); // la musique continue
     }
 

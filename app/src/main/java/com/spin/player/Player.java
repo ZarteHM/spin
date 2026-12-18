@@ -51,6 +51,9 @@ final class Player implements AudioEngine.Listener {
 
     /** Pochette du morceau en cours (ou null). */
     volatile Bitmap cover;
+    /** Pochette floutée pour le fond, et couleur d'accent qu'on en tire (0 = aucune). */
+    volatile Bitmap backdrop;
+    volatile int coverAccent;
     /** Incrémenté à chaque changement de morceau ou de file : l'interface se redessine. */
     volatile int version;
     /** Dernier message d'erreur à afficher, puis remis à null par l'interface. */
@@ -120,7 +123,7 @@ final class Player implements AudioEngine.Listener {
         if (original != null) original.remove(t);
         if (i < index) index--;
         else if (i == index) {
-            if (queue.isEmpty()) { stopAll(); index = -1; engine.load(null, 0); if (cur != null) cur.discard(); cur = null; cover = null; version++; save(); return; }
+            if (queue.isEmpty()) { stopAll(); index = -1; engine.load(null, 0); if (cur != null) cur.discard(); cur = null; cover = null; backdrop = null; coverKey = null; version++; save(); return; }
             load(Math.min(index, queue.size() - 1), playing(), 0);
             return;
         }
@@ -136,6 +139,8 @@ final class Player implements AudioEngine.Listener {
         if (cur != null) cur.discard();
         cur = null;
         cover = null;
+        backdrop = null;
+        coverKey = null;
         version++;
         save();
     }
@@ -351,9 +356,21 @@ final class Player implements AudioEngine.Listener {
     }
 
     // ---------- pochette ----------
+    private String coverKey;
+
+    private static String albumKey(Track t) {
+        return t.kind + ":" + (t.albumRef != null ? t.albumRef : "") + ":" + (t.album != null ? t.album : t.ref);
+    }
+
     private void loadCover(Track t) {
+        String key = albumKey(t);
+        // même album que le morceau précédent : on garde la pochette, pas de clignotement
+        if (key.equals(coverKey) && cover != null) { version++; return; }
+        coverKey = key;
         cover = null;
-        final int v = ++version;
+        backdrop = null;
+        coverAccent = 0;
+        ++version;
         new Thread(() -> {
             Bitmap b = null;
             try {
@@ -371,7 +388,11 @@ final class Player implements AudioEngine.Listener {
                 }
             } catch (Exception ignored) {}
             final Bitmap fb = b;
-            h.post(() -> { if (current() == t) { cover = fb; version++; } });
+            final Bitmap blur = b != null ? Art.blurred(b) : null;
+            final int acc = b != null ? Art.accentOf(b) : 0;
+            h.post(() -> {
+                if (current() == t) { cover = fb; backdrop = blur; coverAccent = acc; version++; }
+            });
         }, "spin-cover").start();
     }
 
