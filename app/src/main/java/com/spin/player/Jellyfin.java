@@ -1,0 +1,229 @@
+package com.spin.player;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Client Jellyfin minimal : connexion par nom d'utilisateur et mot de passe, puis albums,
+ * artistes et morceaux de la bibliothèque musicale. Le mot de passe n'est jamais gardé :
+ * seul le jeton de session renvoyé par le serveur est enregistré.
+ */
+final class Jellyfin {
+    private Jellyfin() {}
+
+    /** Élément de la bibliothèque : album, artiste ou morceau. */
+    static final class Item {
+        String id, name, sub;
+        boolean hasImage;
+        Track track; // non nul pour un morceau
+    }
+
+    static SharedPreferences sp(Context c) { return c.getSharedPreferences("spin", Context.MODE_PRIVATE); }
+
+    static boolean connected(Context c) { return sp(c).getString("jfToken", null) != null; }
+    static String server(Context c) { return sp(c).getString("jfUrl", ""); }
+    static String serverName(Context c) { return sp(c).getString("jfName", "Jellyfin"); }
+    static String userName(Context c) { return sp(c).getString("jfUser", ""); }
+
+    private static String deviceId(Context c) {
+        String id = sp(c).getString("jfDevice", null);
+        if (id == null) { id = UUID.randomUUID().toString(); sp(c).edit().putString("jfDevice", id).apply(); }
+        return id;
+    }
+
+    private static String auth(Context c, String token) {
+        String a = "MediaBrowser Client=\"Spin\", Device=\"Android\", DeviceId=\"" + deviceId(c) + "\", Version=\"1.0\"";
+        return token == null ? a : a + ", Token=\"" + token + "\"";
+    }
+
+    static String normalize(String url) {
+        url = url.trim();
+        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://" + url;
+        while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+        return url;
+    }
+
+    /** Se connecte et enregistre la session. Lève une IOException lisible en cas d'échec. */
+    static void login(Context c, String url, String user, String pass) throws IOException {
+        String u = url.trim();
+        if (u.startsWith("http://") || u.startsWith("https://")) { login1(c, normalize(u), user, pass); return; }
+        // sans préfixe : https d'abord, puis http (serveur local)
+        try { login1(c, normalize("https://" + u), user, pass); }
+        catch (IOException e) {
+            if (e.getMessage() != null && e.getMessage().contains("mot de passe")) throw e;
+            login1(c, normalize("http://" + u), user, pass);
+        }
+    }
+
+    private static void login1(Context c, String base, String user, String pass) throws IOException {
+        JSONObject body = new JSONObject();
+        try { body.put("Username", user).put("Pw", pass); } catch (JSONException ignored) {}
+        HttpURLConnection h = open(base + "/Users/AuthenticateByName", auth(c, null));
+        h.setRequestMethod("POST");
+        h.setDoOutput(true);
+        h.setRequestProperty("Content-Type", "application/json");
+        try (OutputStream o = h.getOutputStream()) { o.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
+        int code = h.getResponseCode();
+        if (code == 401) throw new IOException("nom d'utilisateur ou mot de passe incorrect");
+        if (code != 200) throw new IOException("le serveur a répondu " + code);
+        try {
+            JSONObject r = new JSONObject(read(h));
+            String token = r.getString("AccessToken");
+            String uid = r.getJSONObject("User").getString("Id");
+            String name = "Jellyfin";
+            try {
+                JSONObject info = new JSONObject(read(open(base + "/System/Info/Public", null)));
+                name = info.optString("ServerName", name);
+            } catch (Exception ignored) {}
+            sp(c).edit().putString("jfUrl", base).putString("jfToken", token).putString("jfUid", uid)
+                    .putString("jfUser", user).putString("jfName", name).apply();
+        } catch (JSONException e) {
+            throw new IOException("réponse du serveur illisible");
+        }
+    }
+
+    static void logout(Context c) {
+        sp(c).edit().remove("jfToken").remove("jfUid").apply();
+    }
+
+    private static JSONObject get(Context c, String path) throws IOException {
+        String token = sp(c).getString("jfToken", null);
+        if (token == null) throw new IOException("pas connecté");
+        HttpURLConnection h = open(server(c) + path, auth(c, token));
+        int code = h.getResponseCode();
+        if (code == 401) { logout(c); throw new IOException("session expirée, reconnectez-vous"); }
+        if (code != 200) throw new IOException("le serveur a répondu " + code);
+        try { return new JSONObject(read(h)); }
+        catch (JSONException e) { throw new IOException("réponse du serveur illisible"); }
+    }
+
+    private static String uid(Context c) { return sp(c).getString("jfUid", ""); }
+
+    private static String enc(String s) {
+        try { return URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return s; }
+    }
+
+    static List<Item> albums(Context c, String artistId) throws IOException {
+        String q = "/Users/" + uid(c) + "/Items?IncludeItemTypes=MusicAlbum&Recursive=true&SortBy=SortName"
+                + "&Fields=AlbumArtist,ChildCount" + (artistId != null ? "&ArtistIds=" + enc(artistId) : "");
+        List<Item> out = new ArrayList<>();
+        try {
+            JSONArray a = get(c, q).getJSONArray("Items");
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Item it = new Item();
+                it.id = o.getString("Id");
+                it.name = o.optString("Name", "?");
+                String artist = o.optString("AlbumArtist", "");
+                int n = o.optInt("ChildCount", 0);
+                it.sub = artist + (n > 0 ? (artist.isEmpty() ? "" : " · ") + Library.count(n) : "");
+                it.hasImage = o.optJSONObject("ImageTags") != null && o.getJSONObject("ImageTags").has("Primary");
+                out.add(it);
+            }
+        } catch (JSONException e) { throw new IOException("réponse du serveur illisible"); }
+        return out;
+    }
+
+    static List<Item> artists(Context c) throws IOException {
+        List<Item> out = new ArrayList<>();
+        try {
+            JSONArray a = get(c, "/Artists/AlbumArtists?UserId=" + uid(c) + "&SortBy=SortName").getJSONArray("Items");
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Item it = new Item();
+                it.id = o.getString("Id");
+                it.name = o.optString("Name", "?");
+                it.sub = "";
+                out.add(it);
+            }
+        } catch (JSONException e) { throw new IOException("réponse du serveur illisible"); }
+        return out;
+    }
+
+    /** Morceaux d'un album (parentId) ou de toute la bibliothèque (parentId nul), triés. */
+    static List<Track> tracks(Context c, String parentId) throws IOException {
+        String q = "/Users/" + uid(c) + "/Items?IncludeItemTypes=Audio&Recursive=true"
+                + (parentId != null ? "&ParentId=" + enc(parentId) + "&SortBy=ParentIndexNumber,IndexNumber,SortName"
+                : "&SortBy=Album,ParentIndexNumber,IndexNumber");
+        List<Track> out = new ArrayList<>();
+        try {
+            JSONArray a = get(c, q).getJSONArray("Items");
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Track t = new Track(Track.JELLYFIN, o.getString("Id"));
+                t.title = o.optString("Name", "?");
+                JSONArray ar = o.optJSONArray("Artists");
+                t.artist = ar != null && ar.length() > 0 ? ar.optString(0) : o.optString("AlbumArtist", null);
+                t.album = o.optString("Album", null);
+                t.durationMs = o.optLong("RunTimeTicks", 0) / 10_000;
+                t.number = o.optInt("IndexNumber", 0);
+                t.albumRef = o.optString("AlbumId", null);
+                out.add(t);
+            }
+        } catch (JSONException e) { throw new IOException("réponse du serveur illisible"); }
+        return out;
+    }
+
+    static String streamUrl(Context c, Track t) {
+        return server(c) + "/Audio/" + t.ref + "/stream?static=true&ApiKey=" + sp(c).getString("jfToken", "");
+    }
+
+    static Map<String, String> headers(Context c) {
+        Map<String, String> h = new HashMap<>();
+        h.put("Authorization", auth(c, sp(c).getString("jfToken", null)));
+        return h;
+    }
+
+    static String imageUrl(Context c, String itemId, int size) {
+        return server(c) + "/Items/" + itemId + "/Images/Primary?maxWidth=" + size + "&maxHeight=" + size;
+    }
+
+    static byte[] fetch(Context c, String url) throws IOException {
+        HttpURLConnection h = open(url, auth(c, sp(c).getString("jfToken", null)));
+        if (h.getResponseCode() != 200) throw new IOException("" + h.getResponseCode());
+        try (InputStream in = h.getInputStream()) {
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+            return b.toByteArray();
+        } finally { h.disconnect(); }
+    }
+
+    private static HttpURLConnection open(String url, String auth) throws IOException {
+        HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+        h.setConnectTimeout(10_000);
+        h.setReadTimeout(20_000);
+        if (auth != null) h.setRequestProperty("Authorization", auth);
+        h.setRequestProperty("Accept", "application/json");
+        return h;
+    }
+
+    private static String read(HttpURLConnection h) throws IOException {
+        try (InputStream in = h.getInputStream()) {
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+            return b.toString("UTF-8");
+        } finally { h.disconnect(); }
+    }
+}
