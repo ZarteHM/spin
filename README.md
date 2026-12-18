@@ -12,7 +12,10 @@ Java pur, aucune dépendance.
   fichiers, une messagerie… Le morceau est lu tout de suite, juste après celui en cours.
 - **Jellyfin** : adresse du serveur, utilisateur, mot de passe. Albums, artistes, tous les morceaux,
   pochettes, lecture en flux. Le mot de passe ne sert qu'à ouvrir la session : seul le jeton est gardé.
-- Plex : prévu.
+- **Plex** : connexion sur le site de Plex, dans le navigateur (Spin ne voit jamais le mot de passe et ne
+  garde que l'autorisation donnée par Plex), choix du serveur, albums, artistes, tous les morceaux,
+  pochettes, lecture en flux. Spin essaie d'abord le réseau local, puis internet, puis le relais Plex,
+  et retrouve le serveur tout seul quand on change de réseau.
 
 Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV…).
 
@@ -31,7 +34,7 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 - REV : lecture à l'envers
 - FX : couleur de bande (Neuf, Studio, Cassette, Baladeur, Radio, Lo-fi, Grenier) et molettes pleurage,
   scintillement, saturation, souffle, lo-fi, moteur (démarrage et arrêt de la bande), bruits de mécanique
-- BIBLIO : morceaux, albums, artistes, dossiers, Jellyfin, avec recherche. Toucher un morceau lit la liste
+- BIBLIO : morceaux, albums, artistes, dossiers, Jellyfin, Plex, avec recherche. Toucher un morceau lit la liste
   à partir de lui ; appui long : lire ensuite ou ajouter à la file
 - FILE : la file d'attente ; toucher pour y sauter, appui long pour retirer
 

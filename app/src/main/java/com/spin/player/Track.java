@@ -3,9 +3,9 @@ package com.spin.player;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Un morceau : fichier du téléphone (content://) ou morceau d'un serveur Jellyfin. */
+/** Un morceau : fichier du téléphone (content://) ou morceau d'un serveur Jellyfin ou Plex. */
 final class Track {
-    static final int LOCAL = 0, JELLYFIN = 1;
+    static final int LOCAL = 0, JELLYFIN = 1, PLEX = 2;
 
     final int kind;
     /** LOCAL : URI du document. JELLYFIN : identifiant de l'élément. */
@@ -13,8 +13,10 @@ final class Track {
     String title, artist, album;
     long durationMs;
     int number;
-    /** JELLYFIN : identifiant de l'album (pour la pochette). LOCAL : dossier parent lisible. */
+    /** JELLYFIN : identifiant de l'album (pour la pochette). PLEX : chemin de la pochette. LOCAL : dossier parent lisible. */
     String albumRef;
+    /** PLEX : chemin du fichier sur le serveur (/library/parts/…). */
+    String path;
 
     Track(int kind, String ref) { this.kind = kind; this.ref = ref; }
 
@@ -30,7 +32,7 @@ final class Track {
     JSONObject toJson() {
         try {
             return new JSONObject().put("k", kind).put("r", ref).put("t", title).put("a", artist)
-                    .put("al", album).put("d", durationMs).put("n", number).put("ar", albumRef);
+                    .put("al", album).put("d", durationMs).put("n", number).put("ar", albumRef).put("p", path);
         } catch (JSONException e) {
             return new JSONObject();
         }
@@ -44,6 +46,7 @@ final class Track {
         t.durationMs = o.optLong("d");
         t.number = o.optInt("n");
         t.albumRef = o.optString("ar", null);
+        t.path = o.optString("p", null);
         return t;
     }
 

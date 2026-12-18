@@ -32,6 +32,8 @@ final class Jellyfin {
     /** Élément de la bibliothèque : album, artiste ou morceau. */
     static final class Item {
         String id, name, sub;
+        /** Plex : chemin de l'image. */
+        String thumb;
         boolean hasImage;
         Track track; // non nul pour un morceau
     }

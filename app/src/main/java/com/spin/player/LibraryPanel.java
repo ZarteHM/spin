@@ -48,10 +48,11 @@ final class LibraryPanel extends LinearLayout {
         void addFolder();
         void rescan();
         void toast(String s);
+        void openUrl(String url);
     }
 
-    static final String[] TABS = {"MORCEAUX", "ALBUMS", "ARTISTES", "DOSSIERS", "JELLYFIN", "FILE"};
-    static final int T_TRACKS = 0, T_ALBUMS = 1, T_ARTISTS = 2, T_FOLDERS = 3, T_JELLYFIN = 4, T_QUEUE = 5;
+    static final String[] TABS = {"MORCEAUX", "ALBUMS", "ARTISTES", "DOSSIERS", "JELLYFIN", "PLEX", "FILE"};
+    static final int T_TRACKS = 0, T_ALBUMS = 1, T_ARTISTS = 2, T_FOLDERS = 3, T_JELLYFIN = 4, T_PLEX = 5, T_QUEUE = 6;
 
     /** Une ligne de liste. */
     static final class Row {
@@ -208,13 +209,25 @@ final class LibraryPanel extends LinearLayout {
             tv.setBackground(g);
             tv.setTextColor(on ? MainActivity.CREAM : MainActivity.ON_STONE);
         }
-        TextView sel = tabViews.get(t);
-        tabScroll.post(() -> tabScroll.smoothScrollTo(Math.max(0, sel.getLeft() - (tabScroll.getWidth() - sel.getWidth()) / 2), 0));
+        revealTab();
         stack.clear();
         push(root(t));
     }
 
     int tab() { return tab; }
+
+    /** Fait défiler les onglets jusqu'à celui choisi, une fois la mise en page faite. */
+    void revealTab() {
+        TextView sel = tabViews.get(tab);
+        getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                getViewTreeObserver().removeOnPreDrawListener(this);
+                tabScroll.scrollTo(Math.max(0, sel.getLeft() - (tabScroll.getWidth() - sel.getWidth()) / 2), 0);
+                return true;
+            }
+        });
+        invalidate();
+    }
 
     private void push(Page p) {
         stack.add(p);
@@ -315,6 +328,7 @@ final class LibraryPanel extends LinearLayout {
             case T_ARTISTS: return groupsPage("Artistes", Library.artists(getContext()), false);
             case T_FOLDERS: return foldersPage();
             case T_JELLYFIN: return Jellyfin.connected(getContext()) ? jellyfinHome() : jellyfinLogin();
+            case T_PLEX: return Plex.connected(getContext()) ? plexHome() : Plex.signedIn(getContext()) ? plexServers() : plexLogin();
             default: return queuePage();
         }
     }
@@ -371,6 +385,7 @@ final class LibraryPanel extends LinearLayout {
 
     private static String coverKey(Track t) {
         if (t.kind == Track.JELLYFIN) return "jf:" + (t.albumRef != null ? t.albumRef : t.ref);
+        if (t.kind == Track.PLEX) return t.albumRef != null ? "px:" + t.albumRef : null;
         return "loc:" + t.ref;
     }
 
@@ -519,12 +534,6 @@ final class LibraryPanel extends LinearLayout {
         LayoutParams gl = new LayoutParams(-1, dp(52));
         gl.topMargin = dp(18);
         form.addView(go, gl);
-        TextView note = new TextView(getContext());
-        note.setText("Plex arrive dans une prochaine version.");
-        note.setTextSize(12);
-        note.setTextColor(Theme.alpha(MainActivity.ON_BODY, 0x88));
-        note.setPadding(dp(2), dp(14), 0, 0);
-        form.addView(note);
         go.setOnClickListener(v -> {
             String u = url.getText().toString().trim(), n = user.getText().toString().trim(), pw = pass.getText().toString();
             if (u.isEmpty() || n.isEmpty()) { host.toast("Adresse et utilisateur nécessaires"); return; }
@@ -565,6 +574,207 @@ final class LibraryPanel extends LinearLayout {
     }
 
     private interface RowsLoader { List<Row> load() throws Exception; }
+    private interface TracksLoader { List<Track> load() throws Exception; }
+
+    // ---------- Plex ----------
+    private Plex.Pin pin;
+    private long pinUntil;
+    private TextView pinStatus;
+    private KeyView pinKey;
+
+    private Page plexLogin() {
+        Page p = new Page();
+        p.title = "Plex";
+        android.widget.ScrollView sv = new android.widget.ScrollView(getContext());
+        LinearLayout form = new LinearLayout(getContext());
+        form.setOrientation(VERTICAL);
+        form.setPadding(dp(4), 0, dp(4), dp(20));
+        TextView intro = new TextView(getContext());
+        intro.setText("Écoutez la musique de votre serveur Plex. La connexion se fait sur le site de Plex, dans votre navigateur : Spin ne voit jamais votre mot de passe et ne garde que l'autorisation que Plex lui donne.\n\n1. Touchez le bouton ci-dessous.\n2. Connectez-vous à Plex dans la page qui s'ouvre et acceptez.\n3. Revenez dans Spin.");
+        intro.setTextSize(14);
+        intro.setTextColor(Theme.alpha(MainActivity.ON_BODY, 0xCC));
+        form.addView(intro);
+        pinKey = new KeyView(getContext(), "SE CONNECTER AVEC PLEX", MainActivity.GRAPHITE, MainActivity.CREAM, 0);
+        LayoutParams gl = new LayoutParams(-1, dp(52));
+        gl.topMargin = dp(18);
+        form.addView(pinKey, gl);
+        pinStatus = new TextView(getContext());
+        pinStatus.setTextSize(13);
+        pinStatus.setTextColor(Theme.alpha(MainActivity.ON_BODY, 0xAA));
+        pinStatus.setPadding(dp(2), dp(14), 0, 0);
+        form.addView(pinStatus);
+        pinKey.setOnClickListener(v -> startPin());
+        if (pin != null && System.currentTimeMillis() < pinUntil) pinStatus.setText("En attente de votre accord sur le site de Plex…");
+        sv.addView(form);
+        p.form = sv;
+        return p;
+    }
+
+    private void startPin() {
+        pinKey.setEnabled(false);
+        pinStatus.setText("Ouverture de la page Plex…");
+        new Thread(() -> {
+            try {
+                Plex.Pin np = Plex.newPin(getContext());
+                h.post(() -> {
+                    pin = np;
+                    pinUntil = System.currentTimeMillis() + 25 * 60_000L;
+                    pinKey.setEnabled(true);
+                    pinStatus.setText("En attente de votre accord sur le site de Plex…");
+                    host.openUrl(Plex.authUrl(getContext(), np));
+                    h.removeCallbacks(pollPin);
+                    h.postDelayed(pollPin, 2500);
+                });
+            } catch (Exception e) {
+                h.post(() -> {
+                    pinKey.setEnabled(true);
+                    pinStatus.setText("Plex ne répond pas : " + e.getMessage());
+                });
+            }
+        }, "spin-px-pin").start();
+    }
+
+    private final Runnable pollPin = new Runnable() {
+        @Override public void run() {
+            final Plex.Pin p = pin;
+            if (p == null) return;
+            if (System.currentTimeMillis() > pinUntil) {
+                pin = null;
+                if (pinStatus != null) pinStatus.setText("Délai dépassé : touchez à nouveau le bouton.");
+                return;
+            }
+            new Thread(() -> {
+                String tok = null, err = null;
+                try { tok = Plex.checkPin(getContext(), p); }
+                catch (Exception e) { err = e.getMessage(); }
+                final String ft = tok, fe = err;
+                h.post(() -> {
+                    if (pin != p) return;
+                    if (ft != null) {
+                        pin = null;
+                        host.toast("Connecté à Plex");
+                        if (tab == T_PLEX) showTab(T_PLEX);
+                    } else if (fe != null && fe.contains("expiré")) {
+                        pin = null;
+                        if (pinStatus != null) pinStatus.setText("Code expiré : touchez à nouveau le bouton.");
+                    } else h.postDelayed(pollPin, 2000);
+                });
+            }, "spin-px-poll").start();
+        }
+    };
+
+    /** Retour du navigateur : on vérifie tout de suite. */
+    void onResume() {
+        if (pin != null) { h.removeCallbacks(pollPin); h.post(pollPin); }
+    }
+
+    private Page plexServers() {
+        Page p = new Page();
+        p.title = "Serveurs Plex";
+        p.empty = "Recherche de vos serveurs…";
+        new Thread(() -> {
+            List<Plex.Server> ss = null;
+            String err = null;
+            try { ss = Plex.servers(getContext()); }
+            catch (Exception e) { err = e.getMessage(); }
+            final List<Plex.Server> fs = ss;
+            final String fe = err;
+            h.post(() -> {
+                p.rows.clear();
+                if (fs == null) p.empty = "Impossible de lister vos serveurs" + (fe != null ? " : " + fe : "");
+                else {
+                    p.empty = "Aucun serveur Plex sur ce compte.";
+                    for (Plex.Server s : fs) {
+                        Row r = new Row();
+                        r.title = "🖥  " + s.name;
+                        r.sub = s.conns.isEmpty() ? "aucune adresse" : s.conns.size() + " adresse" + (s.conns.size() > 1 ? "s" : "");
+                        r.click = () -> pickServer(s);
+                        p.rows.add(r);
+                    }
+                }
+                p.rows.add(action("⏏  Se déconnecter de Plex", null, () -> { Plex.logout(getContext()); showTab(T_PLEX); }));
+                if (!stack.isEmpty() && top() == p) filter();
+                if (fs != null && fs.size() == 1 && !Plex.connected(getContext())) pickServer(fs.get(0));
+            });
+        }, "spin-px-servers").start();
+        return p;
+    }
+
+    private void pickServer(Plex.Server s) {
+        host.toast("Connexion à « " + s.name + " »…");
+        new Thread(() -> {
+            String err = null;
+            try { Plex.choose(getContext(), s); }
+            catch (Exception e) { err = e.getMessage(); }
+            final String fe = err;
+            h.post(() -> {
+                if (fe != null) { host.toast(fe); return; }
+                if (tab == T_PLEX) showTab(T_PLEX);
+            });
+        }, "spin-px-choose").start();
+    }
+
+    private Page plexHome() {
+        Context c = getContext();
+        Page p = new Page();
+        p.title = Plex.serverName(c);
+        p.rows.add(action("💿  Albums", null, () -> pushAsync("Albums", () -> pxAlbumRows(null))));
+        p.rows.add(action("🎤  Artistes", null, () -> pushAsync("Artistes", this::pxArtistRows)));
+        p.rows.add(action("🎵  Tous les morceaux", null, () -> pushTracks("Tous les morceaux", true, () -> Plex.tracks(c, null))));
+        p.rows.add(action("🖥  Changer de serveur", Plex.server(c), () -> {
+            Plex.sp(c).edit().remove("pxUrl").apply();
+            showTab(T_PLEX);
+        }));
+        p.rows.add(action("⏏  Se déconnecter", null, () -> { Plex.logout(c); showTab(T_PLEX); }));
+        return p;
+    }
+
+    private List<Row> pxAlbumRows(String artistKey) throws Exception {
+        List<Row> rows = new ArrayList<>();
+        for (Jellyfin.Item it : Plex.albums(getContext(), artistKey)) {
+            Row r = new Row();
+            r.title = it.name;
+            r.sub = it.sub;
+            r.cover = it.thumb != null ? "px:" + it.thumb : null;
+            r.click = () -> pushTracks(it.name, false, () -> Plex.tracks(getContext(), it.id));
+            rows.add(r);
+        }
+        return rows;
+    }
+
+    private List<Row> pxArtistRows() throws Exception {
+        List<Row> rows = new ArrayList<>();
+        for (Jellyfin.Item it : Plex.artists(getContext())) {
+            Row r = new Row();
+            r.title = it.name;
+            r.sub = "";
+            r.cover = it.thumb != null ? "px:" + it.thumb : null;
+            r.click = () -> pushAsync(it.name, () -> pxAlbumRows(it.id));
+            rows.add(r);
+        }
+        return rows;
+    }
+
+    /** Page de morceaux chargés depuis un serveur. */
+    private void pushTracks(String title, boolean showAlbum, TracksLoader loader) {
+        Page p = new Page();
+        p.title = title;
+        p.empty = "Chargement…";
+        push(p);
+        new Thread(() -> {
+            List<Track> tracks = null;
+            String err = null;
+            try { tracks = loader.load(); }
+            catch (Exception e) { err = e.getMessage(); }
+            final List<Track> ft = tracks;
+            final String fe = err;
+            h.post(() -> {
+                if (ft != null) { fillTracks(p, ft, showAlbum); p.empty = "Aucun morceau."; }
+                else p.empty = "Le serveur ne répond pas" + (fe != null ? " : " + fe : "");
+                if (!stack.isEmpty() && top() == p) filter();
+            });
+        }, "spin-px").start();
+    }
 
     /** Ouvre une page dont les lignes viennent du serveur. */
     private void pushAsync(String title, RowsLoader loader) {
@@ -646,6 +856,7 @@ final class LibraryPanel extends LinearLayout {
             try {
                 byte[] data;
                 if (key.startsWith("jf:")) data = Jellyfin.fetch(getContext(), Jellyfin.imageUrl(getContext(), key.substring(3), 160));
+                else if (key.startsWith("px:")) data = Plex.fetch(getContext(), Plex.imageUrl(getContext(), key.substring(3), 160));
                 else {
                     MediaMetadataRetriever r = new MediaMetadataRetriever();
                     try { r.setDataSource(getContext(), Uri.parse(key.substring(4))); data = r.getEmbeddedPicture(); }

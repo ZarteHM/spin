@@ -170,13 +170,20 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     // ---------- bibliothèque ----------
     private void openLibrary(int tab) {
         // bibliothèque vide : on commence par choisir un dossier
-        if (tab < 0 && Library.all(this).isEmpty() && Library.folders(this).isEmpty() && !Jellyfin.connected(this)) tab = LibraryPanel.T_FOLDERS;
+        if (tab < 0 && Library.all(this).isEmpty() && Library.folders(this).isEmpty() && !Jellyfin.connected(this) && !Plex.connected(this)) tab = LibraryPanel.T_FOLDERS;
         if (tab >= 0 && tab != library.tab()) library.showTab(tab);
         else library.refresh();
         library.setVisibility(View.VISIBLE);
+        library.revealTab();
     }
 
     @Override public void close() { library.setVisibility(View.GONE); }
+
+    @Override
+    public void openUrl(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+        catch (Exception e) { toast("Aucun navigateur pour ouvrir la page de connexion"); }
+    }
 
     @Override
     public void addFolder() {
@@ -476,6 +483,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
                 "Bibliothèque…",
                 "Ajouter un dossier de musique…",
                 "Jellyfin…" + (Jellyfin.connected(this) ? "  (" + Jellyfin.serverName(this) + ")" : ""),
+                "Plex…" + (Plex.connected(this) ? "  (" + Plex.serverName(this) + ")" : ""),
                 "Boîtier…  (" + Theme.cur.name + ")",
                 "Vérifier les mises à jour  (v" + appVersion() + ")",
         };
@@ -486,7 +494,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
                         case 0: openLibrary(-1); break;
                         case 1: addFolder(); break;
                         case 2: openLibrary(LibraryPanel.T_JELLYFIN); break;
-                        case 3: showThemes(); break;
+                        case 3: openLibrary(LibraryPanel.T_PLEX); break;
+                        case 4: showThemes(); break;
                         default: checkUpdates(true);
                     }
                 })
@@ -625,6 +634,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         super.onResume();
         visible = true;
         engine.startOutput();
+        library.onResume();
         if (pendingUpdate != null && getPackageManager().canRequestPackageInstalls()) {
             Updater.Release r = pendingUpdate;
             pendingUpdate = null;

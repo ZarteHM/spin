@@ -239,8 +239,17 @@ final class Player implements AudioEngine.Listener {
         save();
     }
 
-    private String url(Track t) { return t.kind == Track.JELLYFIN ? Jellyfin.streamUrl(app, t) : t.ref; }
-    private Map<String, String> headers(Track t) { return t.kind == Track.JELLYFIN ? Jellyfin.headers(app) : null; }
+    private String url(Track t) {
+        if (t.kind == Track.JELLYFIN) return Jellyfin.streamUrl(app, t);
+        if (t.kind == Track.PLEX) return Plex.streamUrl(app, t);
+        return t.ref;
+    }
+
+    private Map<String, String> headers(Track t) {
+        if (t.kind == Track.JELLYFIN) return Jellyfin.headers(app);
+        if (t.kind == Track.PLEX) return Plex.headers(app);
+        return null;
+    }
 
     /** Fin d'un décodage : erreur → morceau suivant ; sinon préparer le suivant. */
     private synchronized void afterDecode() {
@@ -353,6 +362,8 @@ final class Player implements AudioEngine.Listener {
                     try { d = Jellyfin.fetch(app, Jellyfin.imageUrl(app, t.albumRef != null ? t.albumRef : t.ref, 600)); }
                     catch (IOException e) { d = Jellyfin.fetch(app, Jellyfin.imageUrl(app, t.ref, 600)); }
                     b = decode(d);
+                } else if (t.kind == Track.PLEX) {
+                    if (t.albumRef != null) b = decode(Plex.fetch(app, Plex.imageUrl(app, t.albumRef, 600)));
                 } else {
                     MediaMetadataRetriever r = new MediaMetadataRetriever();
                     try { r.setDataSource(app, Uri.parse(t.ref)); b = decode(r.getEmbeddedPicture()); }
