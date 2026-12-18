@@ -244,6 +244,44 @@ final class Plex {
         throw new IOException("« " + s.name + " » ne répond pas (serveur éteint ou injoignable)");
     }
 
+    /** Le compte Plex que le jeton représente : « nom (e-mail) », pour vérifier que c'est le bon. */
+    static String account(Context c) throws IOException {
+        HttpURLConnection h = open(c, "https://plex.tv/api/v2/user", sp(c).getString("pxUserToken", null), 10_000);
+        int code = h.getResponseCode();
+        if (code != 200) throw new IOException("plex.tv a répondu " + code);
+        try {
+            JSONObject o = new JSONObject(read(h));
+            String name = o.optString("username", "");
+            if (name.isEmpty()) name = o.optString("title", "?");
+            String mail = o.optString("email", "");
+            boolean home = o.optBoolean("home", false), admin = o.optBoolean("homeAdmin", false);
+            return name + (mail.isEmpty() ? "" : " (" + mail + ")") + (home && !admin ? " · membre d'un Plex Home" : "");
+        } catch (JSONException e) { throw new IOException("réponse de plex.tv illisible"); }
+    }
+
+    /** Serveur donné à la main (adresse locale ou distante), avec le jeton du compte. */
+    static void manual(Context c, String url) throws IOException {
+        String u = url.trim();
+        if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://" + u;
+        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+        if (!u.matches("https?://[^/]+:\\d+.*") && !u.matches("https?://[^/]*plex\\.direct.*")) u = u + ":32400";
+        String tok = sp(c).getString("pxUserToken", "");
+        HttpURLConnection h;
+        int code;
+        try {
+            h = open(c, u + "/", tok, 5000);
+            code = h.getResponseCode();
+        } catch (IOException e) {
+            throw new IOException("aucune réponse de " + u + " (" + e.getClass().getSimpleName() + ")");
+        }
+        if (code == 401) throw new IOException("le serveur refuse ce compte Plex : connectez Spin avec le compte propriétaire du serveur");
+        if (code != 200) throw new IOException("le serveur a répondu " + code);
+        String name = "Plex";
+        try { name = new JSONObject(read(h)).getJSONObject("MediaContainer").optString("friendlyName", name); }
+        catch (Exception ignored) {}
+        sp(c).edit().putString("pxUrl", u).putString("pxToken", tok).putString("pxName", name).remove("pxId").apply();
+    }
+
     /** Le serveur ne répond plus à l'adresse retenue (changement de réseau) : on en cherche une autre. */
     static boolean reconnect(Context c) {
         String id = sp(c).getString("pxId", null);

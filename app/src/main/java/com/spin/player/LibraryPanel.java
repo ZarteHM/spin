@@ -691,6 +691,7 @@ final class LibraryPanel extends LinearLayout {
                     p.rows.add(r);
                     p.rows.add(action("⟳  Réessayer", null, () -> showTab(T_PLEX)));
                 }
+                p.rows.add(action("⌨  Entrer l'adresse du serveur", "Ex. : 192.168.1.20:32400", this::askPlexAddress));
                 if (fs != null) {
                     for (Plex.Server s : fs) {
                         Row r = new Row();
@@ -700,12 +701,60 @@ final class LibraryPanel extends LinearLayout {
                         p.rows.add(r);
                     }
                 }
-                p.rows.add(action("⏏  Se déconnecter de Plex", null, () -> { Plex.logout(getContext()); showTab(T_PLEX); }));
+                p.rows.add(action("⏏  Se déconnecter de Plex", "Pour vous reconnecter avec un autre compte",
+                        () -> { Plex.logout(getContext()); showTab(T_PLEX); }));
                 if (!stack.isEmpty() && top() == p) filter();
+                // quel compte est connecté ? (souvent la cause d'une liste vide)
+                new Thread(() -> {
+                    String acc;
+                    try { acc = Plex.account(getContext()); } catch (Exception e) { acc = null; }
+                    final String fa = acc;
+                    h.post(() -> {
+                        if (fa == null || p.rows.isEmpty()) return;
+                        Row a = new Row();
+                        a.title = "👤  Compte : " + fa;
+                        a.sub = (fs == null || fs.isEmpty()) ? "Est-ce bien le compte de votre app Plex ? Sinon, déconnectez-vous et reconnectez-vous avec celui-là." : "";
+                        a.click = () -> new AlertDialog.Builder(getContext()).setTitle("Compte Plex connecté")
+                                .setMessage(fa + "\n\n" + a.sub).setPositiveButton("OK", null).show();
+                        p.rows.add(0, a);
+                        if (!stack.isEmpty() && top() == p) filter();
+                    });
+                }, "spin-px-user").start();
                 if (fs != null && fs.size() == 1 && !Plex.connected(getContext())) pickServer(fs.get(0));
             });
         }, "spin-px-servers").start();
         return p;
+    }
+
+    private void askPlexAddress() {
+        EditText e = new EditText(getContext());
+        e.setHint("192.168.1.20:32400");
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        FrameLayout box = new FrameLayout(getContext());
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(e);
+        new AlertDialog.Builder(getContext())
+                .setTitle("Adresse du serveur Plex")
+                .setMessage("L'adresse IP de votre serveur (TrueNAS…) sur le réseau local, avec le port 32400.")
+                .setView(box)
+                .setPositiveButton("Connecter", (d, w) -> {
+                    String u = e.getText().toString().trim();
+                    if (u.isEmpty()) return;
+                    host.toast("Connexion à " + u + "…");
+                    new Thread(() -> {
+                        String err = null;
+                        try { Plex.manual(getContext(), u); } catch (Exception ex) { err = ex.getMessage(); }
+                        final String fe = err;
+                        h.post(() -> {
+                            if (fe != null) new AlertDialog.Builder(getContext()).setTitle("Connexion impossible")
+                                    .setMessage(fe).setPositiveButton("OK", null).show();
+                            else if (tab == T_PLEX) showTab(T_PLEX);
+                        });
+                    }, "spin-px-manual").start();
+                })
+                .setNegativeButton("Annuler", null)
+                .show();
     }
 
     private void pickServer(Plex.Server s) {
