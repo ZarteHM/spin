@@ -681,9 +681,17 @@ final class LibraryPanel extends LinearLayout {
             final String fe = err;
             h.post(() -> {
                 p.rows.clear();
-                if (fs == null) p.empty = "Impossible de lister vos serveurs" + (fe != null ? " : " + fe : "");
-                else {
-                    p.empty = "Aucun serveur Plex sur ce compte.";
+                if (fs == null || fs.isEmpty()) {
+                    Row r = new Row();
+                    r.title = fs == null ? "⚠  Impossible de lister vos serveurs" : "⚠  Aucun serveur trouvé sur ce compte";
+                    r.sub = (fe != null ? fe + " · " : "") + Plex.lastInfo;
+                    r.click = () -> new AlertDialog.Builder(getContext()).setTitle(r.title.substring(3))
+                            .setMessage(r.sub + "\n\nVérifiez que le serveur est allumé et connecté au même compte Plex que celui utilisé ici.")
+                            .setPositiveButton("OK", null).show();
+                    p.rows.add(r);
+                    p.rows.add(action("⟳  Réessayer", null, () -> showTab(T_PLEX)));
+                }
+                if (fs != null) {
                     for (Plex.Server s : fs) {
                         Row r = new Row();
                         r.title = "🖥  " + s.name;

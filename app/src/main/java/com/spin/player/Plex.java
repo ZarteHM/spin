@@ -110,40 +110,120 @@ final class Plex {
     static final class Server {
         String name, id, token;
         final List<String[]> conns = new ArrayList<>(); // {uri, "local"|"remote"|"relay"}
+
+        void add(String uri, boolean local, boolean relay) {
+            if (uri == null || uri.isEmpty()) return;
+            for (String[] c : conns) if (c[0].equals(uri)) return;
+            conns.add(new String[]{uri, relay ? "relay" : local ? "local" : "remote"});
+        }
+
+        /** Réseau local d'abord, puis internet, puis relais. */
+        void sort() {
+            List<String[]> l = new ArrayList<>(conns);
+            conns.clear();
+            for (String kind : new String[]{"local", "remote", "relay"})
+                for (String[] c : l) if (c[1].equals(kind)) conns.add(c);
+        }
     }
 
+    /** Ce que plex.tv a répondu à la dernière recherche de serveurs (affiché si aucun n'est trouvé). */
+    static volatile String lastInfo = "";
+
     static List<Server> servers(Context c) throws IOException {
-        HttpURLConnection h = open(c, "https://plex.tv/api/v2/resources?includeHttps=1&includeRelay=1",
-                sp(c).getString("pxUserToken", null), 10_000);
+        String userTok = sp(c).getString("pxUserToken", null);
+        StringBuilder info = new StringBuilder();
+        List<Server> out = new ArrayList<>();
+        IOException first = null;
+        try { out = serversJson(c, userTok, info); }
+        catch (IOException e) { first = e; info.append("v2 : ").append(e.getMessage()).append(". "); }
+        if (out.isEmpty()) {
+            // repli sur l'ancienne liste XML, toujours servie par plex.tv
+            try { out = serversXml(c, userTok, info); }
+            catch (IOException e) {
+                info.append("v1 : ").append(e.getMessage()).append(". ");
+                if (first != null) { lastInfo = info.toString(); throw first; }
+            }
+        }
+        lastInfo = info.toString().trim();
+        return out;
+    }
+
+    private static List<Server> serversJson(Context c, String userTok, StringBuilder info) throws IOException {
+        HttpURLConnection h = open(c, "https://plex.tv/api/v2/resources?includeHttps=1&includeRelay=1&includeIPv6=1", userTok, 10_000);
         int code = h.getResponseCode();
         if (code == 401) { logout(c); throw new IOException("session Plex expirée, reconnectez-vous"); }
         if (code != 200) throw new IOException("plex.tv a répondu " + code);
         List<Server> out = new ArrayList<>();
+        String body = read(h);
         try {
-            JSONArray a = new JSONArray(read(h));
+            JSONArray a = new JSONArray(body);
+            info.append("v2 : ").append(a.length()).append(" appareil(s)");
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);
-                if (!o.optString("provides", "").contains("server")) continue;
+                String prov = o.optString("provides", "");
+                info.append(i == 0 ? " [" : ", ").append(o.optString("product", "?")).append(":").append(prov);
+                if (i == a.length() - 1) info.append("]");
+                if (!prov.contains("server")) continue;
                 Server s = new Server();
                 s.name = o.optString("name", "Plex");
                 s.id = o.optString("clientIdentifier", "");
-                s.token = o.optString("accessToken", sp(c).getString("pxUserToken", ""));
+                String at = o.isNull("accessToken") ? "" : o.optString("accessToken", "");
+                s.token = at.isEmpty() ? userTok : at;
                 JSONArray cs = o.optJSONArray("connections");
-                List<String[]> local = new ArrayList<>(), remote = new ArrayList<>(), relay = new ArrayList<>();
                 if (cs != null) for (int k = 0; k < cs.length(); k++) {
                     JSONObject cn = cs.getJSONObject(k);
-                    String uri = cn.optString("uri", "");
-                    if (uri.isEmpty()) continue;
-                    if (cn.optBoolean("relay")) relay.add(new String[]{uri, "relay"});
-                    else if (cn.optBoolean("local")) local.add(new String[]{uri, "local"});
-                    else remote.add(new String[]{uri, "remote"});
+                    s.add(cn.optString("uri", ""), cn.optBoolean("local"), cn.optBoolean("relay"));
                 }
-                s.conns.addAll(local);
-                s.conns.addAll(remote);
-                s.conns.addAll(relay);
+                s.sort();
                 out.add(s);
             }
-        } catch (JSONException e) { throw new IOException("réponse de plex.tv illisible"); }
+            info.append(". ");
+        } catch (JSONException e) {
+            throw new IOException("réponse illisible (" + body.substring(0, Math.min(60, body.length())) + ")");
+        }
+        return out;
+    }
+
+    private static List<Server> serversXml(Context c, String userTok, StringBuilder info) throws IOException {
+        HttpURLConnection h = open(c, "https://plex.tv/api/resources?includeHttps=1&includeRelay=1", userTok, 10_000);
+        h.setRequestProperty("Accept", "application/xml");
+        int code = h.getResponseCode();
+        if (code != 200) throw new IOException("plex.tv a répondu " + code);
+        List<Server> out = new ArrayList<>();
+        int devices = 0;
+        try (InputStream in = h.getInputStream()) {
+            org.xmlpull.v1.XmlPullParser x = android.util.Xml.newPullParser();
+            x.setInput(in, "UTF-8");
+            Server cur = null;
+            for (int ev = x.getEventType(); ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT; ev = x.next()) {
+                if (ev == org.xmlpull.v1.XmlPullParser.START_TAG) {
+                    if ("Device".equals(x.getName())) {
+                        devices++;
+                        String prov = x.getAttributeValue(null, "provides");
+                        if (prov != null && prov.contains("server")) {
+                            cur = new Server();
+                            cur.name = x.getAttributeValue(null, "name");
+                            cur.id = x.getAttributeValue(null, "clientIdentifier");
+                            String at = x.getAttributeValue(null, "accessToken");
+                            cur.token = at == null || at.isEmpty() ? userTok : at;
+                            if (cur.name == null) cur.name = "Plex";
+                            if (cur.id == null) cur.id = "";
+                        } else cur = null;
+                    } else if ("Connection".equals(x.getName()) && cur != null) {
+                        String uri = x.getAttributeValue(null, "uri");
+                        cur.add(uri == null ? "" : uri, "1".equals(x.getAttributeValue(null, "local")),
+                                "1".equals(x.getAttributeValue(null, "relay")));
+                    }
+                } else if (ev == org.xmlpull.v1.XmlPullParser.END_TAG && "Device".equals(x.getName()) && cur != null) {
+                    cur.sort();
+                    out.add(cur);
+                    cur = null;
+                }
+            }
+        } catch (org.xmlpull.v1.XmlPullParserException e) {
+            throw new IOException("liste XML illisible");
+        } finally { h.disconnect(); }
+        info.append("v1 : ").append(devices).append(" appareil(s), ").append(out.size()).append(" serveur(s). ");
         return out;
     }
 
