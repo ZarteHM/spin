@@ -335,6 +335,9 @@ public class DiscView extends View {
         p.setStyle(Paint.Style.FILL);
     }
 
+    private double rot, lastPos;
+    private Tape lastTape;
+
     /** Animation du cœur quand on aime le morceau. */
     private long likedAt;
     void likePulse() { likedAt = System.currentTimeMillis(); invalidate(); }
@@ -348,8 +351,8 @@ public class DiscView extends View {
         float D = R * 0.885f;
         float L = D * 0.40f;
         int acc = Style.accent;
-        int style = Style.vinylMode(getContext());
         Player pl = Player.get();
+        int style = Style.vinylFor(getContext(), pl != null ? pl.current() : null);
         Bitmap cov = pl != null ? pl.cover : null;
         Track cur = pl != null ? pl.current() : null;
         boolean liked = Likes.liked(getContext(), cur);
@@ -362,7 +365,14 @@ public class DiscView extends View {
         double pos = engine.pos;
         int len = engine.length();
         float frac = len > 0 ? (float) Math.min(1, Math.max(0, pos / len)) : 0;
-        float angle = (float) Math.toDegrees((pos / AudioEngine.SR) * RAD_PER_SEC);
+        // rotation continue : on additionne les avancées, pour ne pas sursauter au changement de morceau
+        Tape tp = engine.tape();
+        double dpos = pos - lastPos;
+        if (tp == lastTape && (scrub || flinging || Math.abs(dpos) < AudioEngine.SR * 0.5)) rot += dpos / AudioEngine.SR * RAD_PER_SEC;
+        lastTape = tp;
+        lastPos = pos;
+        rot %= Math.PI * 2;
+        float angle = (float) Math.toDegrees(rot);
 
         drawGlass(c, cx, cy, R);
 

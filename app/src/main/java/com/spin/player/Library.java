@@ -71,7 +71,7 @@ final class Library {
         return l;
     }
 
-    private static void sort(List<Track> l) {
+    static void sort(List<Track> l) {
         Collections.sort(l, (x, y) -> {
             int k = cmp(x.album, y.album);
             if (k != 0) return k;

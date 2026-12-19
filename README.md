@@ -26,6 +26,8 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
   pour avancer ou reculer, avec de l'élan : lancé, il continue puis ralentit. Toucher le disque : lecture / pause.
   Rendu entièrement dessiné par l'app (aucune image tierce) : sillons, plages entre les morceaux, reflets fixes
   qui ne tournent pas avec le disque.
+- **Un vinyle par album** : menu ⋮ › Vinyle › « Pour cet album seulement », ou appui long sur un album dans
+  la bibliothèque › « Vinyle de cet album ».
 - **Matière du vinyle** (menu ⋮ › Vinyle) : Noir, Couleur de l'album, Translucide, Marbré (motif propre à chaque
   album) ou Picture disc (la pochette imprimée sur tout le disque).
 - **Le cadran** autour du disque montre l'avancement ; **le point** sur le vinyle tourne avec lui et avance
@@ -71,6 +73,11 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 - **Listes de lecture** : créez les vôtres (elles peuvent mêler fichiers du téléphone, Jellyfin et Plex),
   enregistrez la file d'attente comme liste, renommez, supprimez, retirez des morceaux. Les listes de vos
   serveurs Jellyfin et Plex s'affichent aussi (en lecture seule).
+
+- **Hors ligne** : les morceaux Jellyfin et Plex d'une liste, d'un album ou un seul morceau se téléchargent
+  (fichier d'origine, sans conversion, avec la pochette) et se lisent ensuite sans réseau. Ils sont marqués ↓ et
+  regroupés dans Listes › Téléchargés. Ils restent dans le dossier de l'app et sont supprimés avec elle.
+- Retour sur le lecteur : il faut appuyer deux fois pour quitter Spin.
 
 ## Les DJ
 

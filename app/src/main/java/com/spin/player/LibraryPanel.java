@@ -584,7 +584,7 @@ final class LibraryPanel extends LinearLayout {
             Row r = new Row();
             r.title = t.title;
             r.sub = showAlbum ? t.subtitle() : (artist == null && t.artist != null ? t.artist : null);
-            r.right = t.durationMs > 0 ? Track.clock(t.durationMs) : "";
+            r.right = (t.kind != Track.LOCAL && Downloads.has(getContext(), t) ? "↓ " : "") + (t.durationMs > 0 ? Track.clock(t.durationMs) : "");
             if (showAlbum) r.cover = coverKey(t);
             else r.number = String.valueOf(t.number > 0 ? t.number : i + 1);
             Track now = player.current();
@@ -621,6 +621,7 @@ final class LibraryPanel extends LinearLayout {
         if (t.album != null && !t.album.isEmpty()) sh.add(R.drawable.ic_album, "Aller à l'album", t.album, () -> openAlbum(t));
         if (t.artist != null && !t.artist.isEmpty()) sh.add(R.drawable.ic_person, "Aller à l'artiste", t.artist, () -> openArtist(t.artist));
         if (remove != null) sh.add(R.drawable.ic_remove, "Retirer de la liste", remove);
+        downloadItem(sh, java.util.Collections.singletonList(t));
         sh.show();
     }
 
@@ -687,8 +688,8 @@ final class LibraryPanel extends LinearLayout {
         r.title = g.name;
         r.sub = g.artist != null ? g.artist : "";
         r.cover = coverKey(g.tracks.get(0));
-        r.click = () -> push(trackPage(g.name, g.tracks, false, null));
-        r.longClick = () -> groupMenu(g.name, g.tracks);
+        r.click = () -> push(albumPage(g));
+        r.longClick = () -> albumMenu(g);
         return r;
     }
 
@@ -820,6 +821,14 @@ final class LibraryPanel extends LinearLayout {
         lk.tint = 0xFFFF6FA8;
         lk.click = () -> push(likedPage());
         p.rows.add(lk);
+        List<Track> off = Downloads.all(c);
+        if (!off.isEmpty()) {
+            Row dl = action(R.drawable.ic_down, "Téléchargés", Library.count(off.size()) + " · " + Downloads.size(c, off) + " · écoutables sans réseau",
+                    () -> push(trackPage("Téléchargés", Downloads.all(c), true, null)));
+            dl.action = false;
+            dl.iconTile = true;
+            p.rows.add(dl);
+        }
         List<Playlists.Pl> loc = Playlists.local(c);
         if (!loc.isEmpty()) {
             p.rows.add(section("Sur le téléphone"));
@@ -883,6 +892,22 @@ final class LibraryPanel extends LinearLayout {
         }, "spin-pl").start();
     }
 
+    /** Ligne Télécharger / téléchargée en haut d'une liste. */
+    private void addDownloadRow(Page p, List<Track> tracks) {
+        int server = 0, have = 0;
+        for (Track t : tracks) if (t.kind != Track.LOCAL) { server++; if (Downloads.has(getContext(), t)) have++; }
+        if (server == 0) return;
+        int at = p.rows.isEmpty() || !p.rows.get(0).action ? 0 : 1;
+        if (have < server) p.rows.add(at, action(R.drawable.ic_down, "Télécharger pour l'écoute hors ligne",
+                have > 0 ? have + " sur " + server + " déjà sur le téléphone" : Library.count(server) + " à télécharger",
+                () -> { Downloads.download(getContext(), tracks); host.toast("Téléchargement lancé"); }));
+        else p.rows.add(at, action(R.drawable.ic_down, "Disponible hors ligne", Library.count(have) + " · " + Downloads.size(getContext(), tracks)
+                + " · toucher pour supprimer", () -> new AlertDialog.Builder(getContext()).setTitle("Supprimer les téléchargements ?")
+                .setMessage("Les morceaux resteront écoutables en ligne.")
+                .setPositiveButton("Supprimer", (dl, w) -> { Downloads.remove(getContext(), tracks); refresh(); })
+                .setNegativeButton("Annuler", null).show()));
+    }
+
     private Page playlistPage(Playlists.Pl pl, List<Track> tracks) {
         Page p = trackPage(pl.name, new ArrayList<>(tracks), true,
                 pl.editable() ? "Liste vide.\nAjoutez des morceaux depuis leur menu ⋮ (« Ajouter à une liste… »)." : "Liste vide.");
@@ -907,10 +932,11 @@ final class LibraryPanel extends LinearLayout {
                     });
                 }
                 p.rows.add(0, action(R.drawable.ic_edit, "Modifier la liste", "Renommer ou supprimer", () -> playlistMenu(pl)));
+                addDownloadRow(p, cur);
             };
             p.reload = fill;
             fill.run();
-        }
+        } else addDownloadRow(p, tracks);
         return p;
     }
 
@@ -961,11 +987,25 @@ final class LibraryPanel extends LinearLayout {
             r.title = g.name;
             r.sub = g.artist != null ? g.artist : "";
             r.cover = coverKey(g.tracks.get(0));
-            r.click = () -> push(trackPage(g.name, g.tracks, false, null));
-            r.longClick = () -> groupMenu(g.name, g.tracks);
+            r.click = () -> push(albumPage(g));
+            r.longClick = () -> albumMenu(g);
             p.rows.add(r);
         }
         return p;
+    }
+
+    private Page albumPage(Library.Group g) {
+        Page p = trackPage(g.name, g.tracks, false, null);
+        addDownloadRow(p, g.tracks);
+        p.reload = () -> { fillTracks(p, g.tracks, false); addDownloadRow(p, g.tracks); };
+        return p;
+    }
+
+    /** Menu d'un album : celui d'un groupe, plus le vinyle propre à l'album. */
+    private void albumMenu(Library.Group g) {
+        groupMenu(g.name, g.tracks, sh -> sh.add(R.drawable.ic_album, "Vinyle de cet album…",
+                Style.hasAlbumVinyl(getContext(), g.tracks.get(0)) ? Style.VINYL_NAMES[Style.vinylFor(getContext(), g.tracks.get(0))] : "Comme les autres",
+                () -> MainActivity.showAlbumVinyl(getContext(), g.tracks.get(0), null)));
     }
 
     private Page groupAlbums(Library.Group g) {
@@ -1001,7 +1041,7 @@ final class LibraryPanel extends LinearLayout {
             {
                 if (tab != T_ALBUMS) showTab(T_ALBUMS);
                 else while (stack.size() > 1) stack.remove(stack.size() - 1);
-                push(trackPage(g.name, g.tracks, false, null));
+                push(albumPage(g));
                 return true;
             }
         }
@@ -1047,17 +1087,35 @@ final class LibraryPanel extends LinearLayout {
         return p;
     }
 
-    private void groupMenu(String name, List<Track> tracks) {
-        new Sheet(getContext())
-                .title(name, Library.count(tracks.size())).art(tracks.isEmpty() ? null : cachedArt(coverKey(tracks.get(0))))
+    private void groupMenu(String name, List<Track> tracks) { groupMenu(name, tracks, null); }
+
+    private void groupMenu(String name, List<Track> tracks, java.util.function.Consumer<Sheet> extra) {
+        Sheet sh = new Sheet(getContext());
+        sh.title(name, Library.count(tracks.size())).art(tracks.isEmpty() ? null : cachedArt(coverKey(tracks.get(0))))
                 .add(R.drawable.ic_play, "Lire", () -> { player.playList(tracks, 0, false); host.close(); })
                 .add(R.drawable.ic_shuffle, "Lire en aléatoire", () -> { player.playList(tracks, -1, true); host.close(); })
                 .add(R.drawable.ic_queue_add, "Ajouter à la file", () -> {
                     for (Track t : tracks) player.enqueue(t);
                     host.toast(tracks.size() > 1 ? tracks.size() + " morceaux ajoutés à la file" : "Ajouté à la file");
                 })
-                .add(R.drawable.ic_playlist, "Ajouter à une liste…", () -> addToPlaylist(tracks))
-                .show();
+                .add(R.drawable.ic_playlist, "Ajouter à une liste…", () -> addToPlaylist(tracks));
+        downloadItem(sh, tracks);
+        if (extra != null) extra.accept(sh);
+        sh.show();
+    }
+
+    /** « Télécharger » ou « Supprimer les téléchargements » pour des morceaux de serveur. */
+    private void downloadItem(Sheet sh, List<Track> tracks) {
+        int server = 0, have = 0;
+        for (Track t : tracks) if (t.kind != Track.LOCAL) { server++; if (Downloads.has(getContext(), t)) have++; }
+        if (server == 0) return;
+        if (have < server)
+            sh.add(R.drawable.ic_down, "Télécharger pour l'écoute hors ligne",
+                    have > 0 ? have + " sur " + server + " déjà sur le téléphone" : Library.count(server) + " · sans réseau ensuite",
+                    () -> { Downloads.download(getContext(), tracks); host.toast("Téléchargement lancé"); });
+        if (have > 0)
+            sh.add(R.drawable.ic_remove, "Supprimer les téléchargements", Library.count(have) + " · " + Downloads.size(getContext(), tracks),
+                    () -> { Downloads.remove(getContext(), tracks); host.toast("Téléchargements supprimés"); refresh(); });
     }
 
     private Row section(String title) {
@@ -1153,15 +1211,18 @@ final class LibraryPanel extends LinearLayout {
             Row r = new Row();
             r.title = t.title;
             r.sub = t.subtitle();
-            r.right = t.durationMs > 0 ? Track.clock(t.durationMs) : "";
+            r.right = (t.kind != Track.LOCAL && Downloads.has(getContext(), t) ? "↓ " : "") + (t.durationMs > 0 ? Track.clock(t.durationMs) : "");
             r.cover = coverKey(t);
             r.current = i == cur;
             r.click = () -> player.jump(idx);
-            r.longClick = () -> new Sheet(getContext())
-                    .title(t.title, t.subtitle()).art(cachedArt(coverKey(t)))
-                    .add(R.drawable.ic_play, "Lire maintenant", () -> player.jump(idx))
-                    .add(R.drawable.ic_remove, "Retirer de la file", () -> player.removeAt(idx))
-                    .show();
+            r.longClick = () -> {
+                Sheet sh = new Sheet(getContext()).title(t.title, t.subtitle()).art(cachedArt(coverKey(t)))
+                        .add(R.drawable.ic_play, "Lire maintenant", () -> player.jump(idx))
+                        .add(R.drawable.ic_remove, "Retirer de la file", () -> player.removeAt(idx))
+                        .add(R.drawable.ic_playlist, "Ajouter à une liste…", () -> addToPlaylist(java.util.Collections.singletonList(t)));
+                downloadItem(sh, java.util.Collections.singletonList(t));
+                sh.show();
+            };
             p.rows.add(r);
         }
         lastQueueVersion = player.version;

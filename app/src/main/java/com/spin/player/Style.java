@@ -48,6 +48,34 @@ final class Style {
     static Typeface black() { return Typeface.create("sans-serif-black", Typeface.NORMAL); }
 
     static final String[] VINYL_NAMES = {"Noir", "Couleur de l'album", "Translucide", "Marbré", "Picture disc", "Blanc"};
+    /** Vinyle propre à un album (clé d'album → matière), sinon celui de tous les albums. */
+    static int vinylFor(Context c, Track t) {
+        if (t != null) {
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(c.getSharedPreferences("spin", Context.MODE_PRIVATE).getString("vinylAlbums", "{}"));
+                if (o.has(t.albumKey())) return o.getInt(t.albumKey());
+            } catch (Exception ignored) {}
+        }
+        return vinylMode(c);
+    }
+
+    /** Fixe la matière d'un album ; -1 : comme les autres. */
+    static void setVinylForAlbum(Context c, String albumKey, int m) {
+        android.content.SharedPreferences sp = c.getSharedPreferences("spin", Context.MODE_PRIVATE);
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(sp.getString("vinylAlbums", "{}"));
+            if (m < 0) o.remove(albumKey); else o.put(albumKey, m);
+            sp.edit().putString("vinylAlbums", o.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    static boolean hasAlbumVinyl(Context c, Track t) {
+        if (t == null) return false;
+        try {
+            return new org.json.JSONObject(c.getSharedPreferences("spin", Context.MODE_PRIVATE).getString("vinylAlbums", "{}")).has(t.albumKey());
+        } catch (Exception e) { return false; }
+    }
+
     static final String[] BACKDROP_NAMES = {"Lumières", "Pochette fluide"};
     static final String[] BACKDROP_DESCS = {"Les trois couleurs de la pochette en lumières qui dérivent",
             "La pochette fondue en couleurs liquides qui tournent lentement"};

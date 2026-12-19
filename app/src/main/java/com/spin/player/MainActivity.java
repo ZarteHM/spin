@@ -812,13 +812,35 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     }
 
     private void showVinyls() {
-        Sheet sh = new Sheet(this).title("Vinyle", "La matière du disque qui tourne");
+        Track t = player.current();
+        Sheet sh = new Sheet(this).title("Vinyle", "La matière du disque, pour tous les albums");
+        if (t != null && t.album != null && !t.album.isEmpty()) {
+            boolean own = Style.hasAlbumVinyl(this, t);
+            sh.add(R.drawable.ic_album, "Pour « " + t.album + " » seulement…",
+                    own ? Style.VINYL_NAMES[Style.vinylFor(this, t)] : "Comme les autres albums", () -> showAlbumVinyl(this, t, disc));
+        }
         int cur = Style.vinylMode(this);
         int acc = Style.targetAccent(this, player.coverAccent);
         int[] sw = {0xFF121215, Style.mix(acc, 0xFF000000, 0.38f), Style.alpha(acc, 0x88), acc, 0, 0xFFE4E4E8};
         for (int i = 0; i < Style.VINYL_NAMES.length; i++) {
             final int which = i;
             sh.swatch(sw[i], Style.VINYL_NAMES[i], i == cur, () -> { Style.setVinylMode(this, which); disc.invalidate(); });
+        }
+        sh.show();
+    }
+
+    /** Choix de la matière pour un seul album (aussi depuis la bibliothèque). */
+    static void showAlbumVinyl(android.content.Context c, Track t, View refresh) {
+        Sheet sh = new Sheet(c).title("Vinyle de « " + t.album + " »", "Seulement pour cet album");
+        boolean own = Style.hasAlbumVinyl(c, t);
+        int cur = Style.vinylFor(c, t);
+        sh.add(R.drawable.ic_refresh, "Comme les autres albums", Style.VINYL_NAMES[Style.vinylMode(c)] + (own ? "" : "  ✓"),
+                () -> { Style.setVinylForAlbum(c, t.albumKey(), -1); if (refresh != null) refresh.invalidate(); });
+        int acc = Style.accent;
+        int[] sw = {0xFF121215, Style.mix(acc, 0xFF000000, 0.38f), Style.alpha(acc, 0x88), acc, 0, 0xFFE4E4E8};
+        for (int i = 0; i < Style.VINYL_NAMES.length; i++) {
+            final int which = i;
+            sh.swatch(sw[i], Style.VINYL_NAMES[i], own && i == cur, () -> { Style.setVinylForAlbum(c, t.albumKey(), which); if (refresh != null) refresh.invalidate(); });
         }
         sh.show();
     }
@@ -935,10 +957,15 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     @Override
     public void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
 
+    private long backAt;
+
     @Override
     public void onBackPressed() {
         if (library.getVisibility() == View.VISIBLE) { library.back(); return; }
         if (fxSheet.getVisibility() == View.VISIBLE) { showFx(false); return; }
+        // pas de sortie par accident : il faut appuyer deux fois
+        long now = System.currentTimeMillis();
+        if (now - backAt > 2000) { backAt = now; toast("Appuyez encore sur Retour pour quitter Spin"); return; }
         moveTaskToBack(true); // la musique continue
     }
 

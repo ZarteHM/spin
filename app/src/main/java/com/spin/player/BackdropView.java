@@ -23,7 +23,8 @@ public class BackdropView extends View {
     private final Paint shade = new Paint();
     private final Rect src = new Rect();
     private final RectF dst = new RectF();
-    private int shadeH = -1;
+    private int shadeH = -1, fluidShadeH = -1;
+    private Paint fluidShade;
     private int[] pal = {0, 0, 0}, prevPal = {0, 0, 0};
     /** Phase du mouvement : n'avance que pendant la lecture. */
     private double phase;
@@ -94,7 +95,7 @@ public class BackdropView extends View {
         float t = fade();
         if (Style.backdropMode(getContext()) == 1 && (cur != null || prev != null)) {
             // pochette fluide : la pochette fondue, en plusieurs couches qui tournent lentement
-            c.drawColor(Style.mix(colorOr(currentPal()[0], 0), 0xFF000000, 0.7f));
+            c.drawColor(Style.mix(colorOr(currentPal()[0], 0), 0xFF000000, 0.45f));
             if (prevSoft != null && t < 1) drawFluid(c, prevSoft, 1 - t);
             if (curSoft != null) drawFluid(c, curSoft, t);
         } else drawLights(c, t);
@@ -105,7 +106,16 @@ public class BackdropView extends View {
             shade.setShader(new LinearGradient(0, 0, 0, h,
                     new int[]{0x40000000, 0x60000000, 0xC0000000, 0xEE000000}, new float[]{0f, 0.45f, 0.76f, 1f}, Shader.TileMode.CLAMP));
         }
-        c.drawRect(0, 0, w, h, shade);
+        if (Style.backdropMode(getContext()) == 1) {
+            // pochette fluide : voile plus léger en haut, pour des couleurs franches
+            if (fluidShade == null || fluidShadeH != (int) h) {
+                fluidShadeH = (int) h;
+                fluidShade = new Paint();
+                fluidShade.setShader(new LinearGradient(0, 0, 0, h,
+                        new int[]{0x1A000000, 0x30000000, 0xA0000000, 0xE6000000}, new float[]{0f, 0.45f, 0.78f, 1f}, Shader.TileMode.CLAMP));
+            }
+            c.drawRect(0, 0, w, h, fluidShade);
+        } else c.drawRect(0, 0, w, h, shade);
 
         if (t < 1) postInvalidateOnAnimation();
         else {
@@ -118,16 +128,20 @@ public class BackdropView extends View {
     private final Paint fluid = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     {
         android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
-        cm.setSaturation(1.75f);
+        cm.setSaturation(2.5f);
+        // un peu plus lumineux : les couleurs ressortent sous le voile
+        android.graphics.ColorMatrix lift = new android.graphics.ColorMatrix(new float[]{
+                1.18f, 0, 0, 0, 8, 0, 1.18f, 0, 0, 8, 0, 0, 1.18f, 0, 8, 0, 0, 0, 1, 0});
+        cm.postConcat(lift);
         fluid.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
     }
 
     /** Couches : position (fractions de l'écran), taille, vitesse de rotation, rayon d'orbite, opacité. */
     private static final float[][] LAYERS = {
             {0.5f, 0.42f, 2.3f, 9f, 0.00f, 1.0f},
-            {0.25f, 0.25f, 1.5f, -14f, 0.10f, 0.75f},
-            {0.78f, 0.55f, 1.3f, 19f, 0.12f, 0.65f},
-            {0.45f, 0.80f, 1.2f, -24f, 0.09f, 0.55f},
+            {0.25f, 0.25f, 1.5f, -14f, 0.10f, 0.9f},
+            {0.78f, 0.55f, 1.3f, 19f, 0.12f, 0.85f},
+            {0.45f, 0.80f, 1.2f, -24f, 0.09f, 0.8f},
     };
 
     private void drawFluid(Canvas c, Bitmap b, float alpha) {

@@ -287,6 +287,8 @@ final class Player implements AudioEngine.Listener {
     }
 
     private String url(Track t) {
+        java.io.File off = t.kind != Track.LOCAL ? Downloads.file(app, t) : null;
+        if (off != null && off.exists()) return Uri.fromFile(off).toString(); // téléchargé : sans réseau
         if (t.kind == Track.JELLYFIN) return Jellyfin.streamUrl(app, t);
         if (t.kind == Track.PLEX) return Plex.streamUrl(app, t);
         return t.ref;
@@ -294,6 +296,7 @@ final class Player implements AudioEngine.Listener {
 
     private Map<String, String> headers(Track t) {
         if (t.kind == Track.JELLYFIN) return Jellyfin.headers(app);
+        if (t.kind != Track.LOCAL && Downloads.has(app, t)) return null;
         if (t.kind == Track.PLEX) return Plex.headers(app);
         return null;
     }
@@ -411,16 +414,14 @@ final class Player implements AudioEngine.Listener {
         // même album que le morceau précédent : on garde la pochette, pas de clignotement
         if (key.equals(coverKey) && cover != null) { version++; return; }
         coverKey = key;
-        cover = null;
-        backdrop = null;
-        coverAccent = 0;
-        palette = null;
-        Style.coverPalette = null;
+        // l'ancienne pochette reste jusqu'à l'arrivée de la nouvelle : pas de clignotement
         ++version;
         new Thread(() -> {
             Bitmap b = null;
             try {
-                if (t.kind == Track.JELLYFIN) {
+                java.io.File offCover = t.kind != Track.LOCAL ? Downloads.cover(app, t) : null;
+                if (offCover != null && offCover.exists()) b = decode(java.nio.file.Files.readAllBytes(offCover.toPath()));
+                else if (t.kind == Track.JELLYFIN) {
                     byte[] d = null;
                     try { d = Jellyfin.fetch(app, Jellyfin.imageUrl(app, t.albumRef != null ? t.albumRef : t.ref, 600)); }
                     catch (IOException e) { d = Jellyfin.fetch(app, Jellyfin.imageUrl(app, t.ref, 600)); }
@@ -438,7 +439,7 @@ final class Player implements AudioEngine.Listener {
             final int[] pal = b != null ? Art.palette(b) : null;
             final int acc = pal != null ? pal[0] : 0;
             h.post(() -> {
-                if (current() == t) { cover = fb; backdrop = blur; coverAccent = acc; palette = pal; Style.coverPalette = pal; version++; }
+                if (current() == t && key.equals(coverKey)) { cover = fb; backdrop = blur; coverAccent = acc; palette = pal; Style.coverPalette = pal; version++; }
             });
         }, "spin-cover").start();
     }
