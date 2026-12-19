@@ -19,7 +19,22 @@ public class BackdropView extends View {
     private Bitmap cur, prev, curSoft, prevSoft;
     private long changedAt;
     private final Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
-    private final Paint blob = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint blob = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final float[] hv = new float[3];
+    private static Bitmap sprite;
+
+    /** Halo radial en ALPHA_8 : opaque au centre, un tiers à mi-rayon, nul au bord. */
+    private static Bitmap lightSprite() {
+        if (sprite != null) return sprite;
+        int n = 128;
+        Bitmap b = Bitmap.createBitmap(n, n, Bitmap.Config.ALPHA_8);
+        Canvas c = new Canvas(b);
+        Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
+        q.setShader(new RadialGradient(n / 2f, n / 2f, n / 2f, new int[]{0xFFFFFFFF, 0x55FFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        c.drawCircle(n / 2f, n / 2f, n / 2f, q);
+        return sprite = b;
+    }
     private final Paint shade = new Paint();
     private final Rect src = new Rect();
     private final RectF dst = new RectF();
@@ -73,7 +88,6 @@ public class BackdropView extends View {
     @Override
     protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
-        c.drawColor(Style.BG);
         AudioEngine e = AudioEngine.shared;
         boolean playing = e != null && e.mode == AudioEngine.PLAY;
         long now = System.currentTimeMillis();
@@ -95,7 +109,7 @@ public class BackdropView extends View {
         float t = fade();
         if (Style.backdropMode(getContext()) == 1 && (cur != null || prev != null)) {
             // pochette fluide : la pochette fondue, en plusieurs couches qui tournent lentement
-            c.drawColor(Style.mix(colorOr(currentPal()[0], 0), 0xFF000000, 0.45f));
+            c.drawColor(Style.mix(colorOr(currentPal()[0], 0), 0xFF000000, 0.45f) | 0xFF000000);
             if (prevSoft != null && t < 1) drawFluid(c, prevSoft, 1 - t);
             if (curSoft != null) drawFluid(c, curSoft, t);
         } else drawLights(c, t);
@@ -166,6 +180,7 @@ public class BackdropView extends View {
 
     private void drawLights(Canvas c, float t) {
         float w = getWidth(), h = getHeight();
+        c.drawColor(Style.BG);
         // la pochette, en filigrane
         if (prev != null && t < 1) drawCrop(c, prev, Math.round(55 * (1 - t)));
         if (cur != null) drawCrop(c, cur, Math.round(55 * t));
@@ -187,14 +202,13 @@ public class BackdropView extends View {
             float r = big * q[2] * (1f + 0.16f * level + 0.14f * kick + 0.04f * (float) Math.sin(ph * 2.3 + i));
             int col = cp[i];
             // une lumière noire ne se verrait pas : elle devient un gris profond
-            float[] hv = new float[3];
             android.graphics.Color.colorToHSV(col, hv);
             if (hv[2] < 0.3f) col = 0xFF3A3A44;
             int a0 = Math.min(0xFF, Math.round((i == 0 ? 0xD8 : 0xC8) * (0.85f + 0.15f * level + 0.2f * kick)));
-            blob.setShader(new RadialGradient(x, y, r, new int[]{Style.alpha(col, a0), Style.alpha(col, a0 / 3), 0},
-                    new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
-            c.drawCircle(x, y, r, blob);
+            // une seule image de lumière (niveaux de gris), teintée par la couleur du pinceau : rien à créer par image
+            blob.setColor(Style.alpha(col, a0));
+            dst.set(x - r, y - r, x + r, y + r);
+            c.drawBitmap(lightSprite(), null, dst, blob);
         }
-        blob.setShader(null);
     }
 }

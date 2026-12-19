@@ -6,10 +6,10 @@ android {
         applicationId "com.spin.player"
         minSdk 26
         targetSdk 34
-        versionCode 13
-        versionName "3.5"
+        versionCode 14
+        versionName "3.6"
     }
-    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.debug } }
+    buildTypes { release { minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'); signingConfig signingConfigs.debug } }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

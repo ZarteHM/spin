@@ -53,10 +53,13 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             animateAccent();
             refreshNowPlaying();
             refreshKeys();
-            wave.invalidate();
-            // le disque s'anime seul pendant la lecture, mais il faut le réveiller quand elle démarre
-            if (player.playing() || engine.scrubbing) disc.invalidate();
-        if (player.playing()) backdrop.invalidate();
+            // la bibliothèque couvre le lecteur : on ne redessine rien dessous
+            if (!playerHidden) {
+                wave.refresh();
+                // le disque s'anime seul pendant la lecture, mais il faut le réveiller quand elle démarre
+                if (player.playing() || engine.scrubbing) disc.invalidate();
+                if (player.playing()) backdrop.invalidate();
+            }
             String m = player.message;
             if (m != null) { player.message = null; toast(m); }
             if (player.playing() && !PlaybackService.running) PlaybackService.start(MainActivity.this);
@@ -81,8 +84,11 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         Style.accent = Style.targetAccent(this, player.coverAccent);
 
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(Style.BG);
+        // le fond peint déjà tout l'écran : ni fond de fenêtre ni fond de cadre en dessous (deux couches de moins par image)
+        getWindow().setBackgroundDrawable(null);
         backdrop = new BackdropView(this);
+        // le fond change lentement : rendu dans sa propre texture, recomposé tel quel quand seul le disque bouge
+        backdrop.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         frame.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout root = new LinearLayout(this);
@@ -253,6 +259,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         root.addView(bottom, bl);
 
         frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        playerRoot = root;
 
         // panneau des effets
         scrim = new View(this);
@@ -328,6 +335,9 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         disc.invalidate();
     }
     private String lastQuality = "", lastDj = "";
+    private int djAccent;
+    private Tape qualityTape;
+    private float lastSpeed = -1;
 
     private TextView chip(int fg, int bg) {
         TextView t = new TextView(this);
@@ -359,7 +369,10 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
 
     private void refreshInfoChips() {
         Tape tp = engine.tape();
-        String q = tp != null && tp.track == player.current() ? quality(tp) : "";
+        // la qualité ne change qu'avec la bande (ou quand son décodage livre le format)
+        if (tp == qualityTape && tp != null && !lastQuality.isEmpty()) tp = null;
+        else qualityTape = tp;
+        String q = tp == null ? lastQuality : tp.track == player.current() ? quality(tp) : "";
         if (!q.equals(lastQuality)) {
             lastQuality = q;
             qualityView.setText(q);
@@ -373,8 +386,11 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             djView.setText(dj);
             djView.setVisibility(dj.isEmpty() ? View.GONE : View.VISIBLE);
         }
-        djView.setTextColor(Style.accent);
-        djView.setBackground(Style.round(Style.alpha(Style.accent, 0x26), dp(8)));
+        if (djAccent != Style.accent && djView.getVisibility() == View.VISIBLE) {
+            djAccent = Style.accent;
+            djView.setTextColor(Style.accent);
+            djView.setBackground(Style.round(Style.alpha(Style.accent, 0x26), dp(8)));
+        } else if (djView.getVisibility() != View.VISIBLE) djAccent = 0;
     }
 
     /** Ouvre la bibliothèque sur l'album du morceau. */
@@ -415,13 +431,26 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         revealLibrary();
     }
 
+    private boolean playerHidden;
+    private View playerRoot;
+
+    /** Lecteur caché sous la bibliothèque ouverte : ni dessin, ni composition. */
+    private void showPlayer(boolean show) {
+        if (library.getVisibility() != View.VISIBLE) show = true;
+        playerHidden = !show;
+        int v = show ? View.VISIBLE : View.INVISIBLE;
+        backdrop.setVisibility(v);
+        if (playerRoot != null) playerRoot.setVisibility(v);
+        if (show) { disc.invalidate(); backdrop.invalidate(); wave.invalidate(); }
+    }
+
     private void revealLibrary() {
         if (library.getVisibility() != View.VISIBLE) {
             library.setVisibility(View.VISIBLE);
             library.setTranslationY(dp(60));
             library.setAlpha(0f);
             library.animate().translationY(0).alpha(1f).setDuration(260)
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).withEndAction(null).start();
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator(2f)).withEndAction(() -> showPlayer(false)).start();
         }
         library.tick();
         library.revealTab();
@@ -430,6 +459,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     @Override
     public void close() {
         if (library.getVisibility() != View.VISIBLE) return;
+        showPlayer(true);
         library.animate().translationY(dp(60)).alpha(0f).setDuration(200)
                 .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
                 .withEndAction(() -> library.setVisibility(View.GONE)).start();
@@ -557,8 +587,10 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         boolean has = !player.queue().isEmpty();
         prevBtn.setEnabled(has);
         nextBtn.setEnabled(has);
-        String sp = String.format(Locale.FRANCE, "%.2f×", engine.speed);
-        if (!sp.contentEquals(speedPill.getText())) speedPill.setText(sp);
+        if (engine.speed != lastSpeed) {
+            lastSpeed = engine.speed;
+            speedPill.setText(String.format(Locale.FRANCE, "%.2f×", engine.speed));
+        }
         boolean odd = Math.abs(engine.speed - 1f) > 0.004f;
         speedPill.setTextColor(odd ? Style.accent : Style.TEXT2);
     }

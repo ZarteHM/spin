@@ -33,6 +33,21 @@ public class WaveSeekView extends View {
         setContentDescription("Position dans le morceau");
     }
 
+    private long lastKey = Long.MIN_VALUE;
+
+    /** Redessine seulement si une barre, la couleur ou le décodage ont changé. */
+    void refresh() {
+        AudioEngine e = player.engine;
+        Tape t = e.tape();
+        int len = e.length();
+        int bars = Math.max(1, (int) (getWidth() / (4f * d)));
+        double pos = preview >= 0 ? preview : e.pos;
+        long fb = len > 0 ? (long) (Math.min(1, Math.max(0, pos / len)) * bars * 2) : 0;   // demi-barre près
+        long dec = t != null && len > 0 ? (long) (t.decoded / (float) len * bars) : 0;
+        long key = fb * 31 + dec * 1_000_003L + Style.accent * 7L + (t != null ? System.identityHashCode(t) : 0) * 131L;
+        if (key != lastKey) { lastKey = key; invalidate(); }
+    }
+
     @Override
     protected void onDraw(Canvas c) {
         AudioEngine e = player.engine;

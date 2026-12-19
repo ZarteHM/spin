@@ -57,12 +57,25 @@ final class Style {
                 alpha(p0, 0xB0), p1, mix(p0, 0xFFFFFFFF, 0.2f), 0xAA3A3A44, mix(acc, 0xFF000000, 0.55f), 0xFF2A1F5C};
     }
     /** Vinyle propre à un album (clé d'album → matière), sinon celui de tous les albums. */
+    private static org.json.JSONObject albumVinyls;   // lu une fois, puis gardé en mémoire (appelé à chaque image)
+
+    private static synchronized org.json.JSONObject albumVinyls(Context c) {
+        if (albumVinyls == null) {
+            try { albumVinyls = new org.json.JSONObject(c.getSharedPreferences("spin", Context.MODE_PRIVATE).getString("vinylAlbums", "{}")); }
+            catch (Exception e) { albumVinyls = new org.json.JSONObject(); }
+        }
+        return albumVinyls;
+    }
+
+    private static Track vfTrack;
+    private static String vfKey;
+
     static int vinylFor(Context c, Track t) {
         if (t != null) {
-            try {
-                org.json.JSONObject o = new org.json.JSONObject(c.getSharedPreferences("spin", Context.MODE_PRIVATE).getString("vinylAlbums", "{}"));
-                if (o.has(t.albumKey())) return o.getInt(t.albumKey());
-            } catch (Exception ignored) {}
+            if (t != vfTrack) { vfTrack = t; vfKey = t.albumKey(); }
+            org.json.JSONObject o = albumVinyls(c);
+            int v = o.optInt(vfKey, -1);
+            if (v >= 0) return v;
         }
         return vinylMode(c);
     }
@@ -71,29 +84,34 @@ final class Style {
     static void setVinylForAlbum(Context c, String albumKey, int m) {
         android.content.SharedPreferences sp = c.getSharedPreferences("spin", Context.MODE_PRIVATE);
         try {
-            org.json.JSONObject o = new org.json.JSONObject(sp.getString("vinylAlbums", "{}"));
-            if (m < 0) o.remove(albumKey); else o.put(albumKey, m);
-            sp.edit().putString("vinylAlbums", o.toString()).apply();
+            org.json.JSONObject o = albumVinyls(c);
+            synchronized (Style.class) {
+                if (m < 0) o.remove(albumKey); else o.put(albumKey, m);
+                sp.edit().putString("vinylAlbums", o.toString()).apply();
+            }
         } catch (Exception ignored) {}
     }
 
     static boolean hasAlbumVinyl(Context c, Track t) {
         if (t == null) return false;
-        try {
-            return new org.json.JSONObject(c.getSharedPreferences("spin", Context.MODE_PRIVATE).getString("vinylAlbums", "{}")).has(t.albumKey());
-        } catch (Exception e) { return false; }
+        return albumVinyls(c).has(t.albumKey());
     }
 
     static final String[] BACKDROP_NAMES = {"Lumières", "Pochette fluide"};
     static final String[] BACKDROP_DESCS = {"Les trois couleurs de la pochette en lumières qui dérivent",
             "La pochette fondue en couleurs liquides qui tournent lentement"};
-    static int backdropMode(Context c) { return c.getSharedPreferences("spin", Context.MODE_PRIVATE).getInt("backdrop", 0); }
-    static void setBackdropMode(Context c, int m) { c.getSharedPreferences("spin", Context.MODE_PRIVATE).edit().putInt("backdrop", m).apply(); }
-    static int vinylMode(Context c) { return c.getSharedPreferences("spin", Context.MODE_PRIVATE).getInt("vinyl", 0); }
-    static void setVinylMode(Context c, int m) { c.getSharedPreferences("spin", Context.MODE_PRIVATE).edit().putInt("vinyl", m).apply(); }
+    // réglages lus à chaque image : gardés en mémoire (-1 : pas encore lu)
+    private static int backdropM = -1, vinylM = -1, accentM = -1;
 
-    static int accentMode(Context c) { return c.getSharedPreferences("spin", Context.MODE_PRIVATE).getInt("accent", 0); }
-    static void setAccentMode(Context c, int m) { c.getSharedPreferences("spin", Context.MODE_PRIVATE).edit().putInt("accent", m).apply(); }
+    private static android.content.SharedPreferences sp(Context c) { return c.getSharedPreferences("spin", Context.MODE_PRIVATE); }
+
+    static int backdropMode(Context c) { if (backdropM < 0) backdropM = sp(c).getInt("backdrop", 0); return backdropM; }
+    static void setBackdropMode(Context c, int m) { backdropM = m; sp(c).edit().putInt("backdrop", m).apply(); }
+    static int vinylMode(Context c) { if (vinylM < 0) vinylM = sp(c).getInt("vinyl", 0); return vinylM; }
+    static void setVinylMode(Context c, int m) { vinylM = m; sp(c).edit().putInt("vinyl", m).apply(); }
+
+    static int accentMode(Context c) { if (accentM < 0) accentM = sp(c).getInt("accent", 0); return accentM; }
+    static void setAccentMode(Context c, int m) { accentM = m; sp(c).edit().putInt("accent", m).apply(); }
 
     /** Couleur fixe choisie, ou celle tirée de la pochette. */
     static int targetAccent(Context c, int fromCover) {

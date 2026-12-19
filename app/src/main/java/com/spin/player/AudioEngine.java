@@ -101,11 +101,18 @@ public class AudioEngine {
         }
     }
 
+    private FxChain.Params lastFp;
+    private float[] lastFx = new float[6];
+
+    /** Réglages d'effets : recalculés seulement quand une molette bouge (sinon 170 fois par seconde). */
     private FxChain.Params fxParams() {
+        float[] v = {fxWow, fxFlutter, fxSat, fxHiss, fxLofi, fxCrackle};
+        if (lastFp != null && java.util.Arrays.equals(v, lastFx)) return lastFp;
+        lastFx = v;
         FxChain.Params fp = new FxChain.Params();
         fp.wow = fxWow; fp.flutter = fxFlutter; fp.sat = fxSat; fp.hiss = fxHiss; fp.lofi = fxLofi; fp.crackle = fxCrackle;
         fp.prepare();
-        return fp;
+        return lastFp = fp;
     }
 
     private void outLoop() {
@@ -129,7 +136,20 @@ public class AudioEngine {
         Mechanics mech = new Mechanics();
         double rate = 0;
         int lastClack = clackReq;
+        int silentBlocks = 0;
         while (running) {
+            // à l'arrêt et en silence depuis un moment : on met la sortie en pause et le fil dort
+            if (silentBlocks > SR / 3 / N) {
+                at.pause();
+                while (running && mode != PLAY && !scrubbing && clackReq == lastClack) {
+                    try { Thread.sleep(12); } catch (InterruptedException ignored) {}
+                }
+                at.flush();
+                at.play();
+                silentBlocks = 0;
+                rate = 0;
+                if (!running) break;
+            }
             int m = mode;
             double p = pos;
             double sr = seekReq;
@@ -205,6 +225,9 @@ public class AudioEngine {
                     buf[2 * k + c] = (short) (s * 32767);
                 }
             }
+            boolean quiet = m != PLAY && !scrub && Math.abs(rate) < 1e-6;
+            if (quiet) for (short sv : buf) if (sv > 2 || sv < -2) { quiet = false; break; }
+            silentBlocks = quiet ? silentBlocks + 1 : 0;
             starving = starve;
             if (Double.isNaN(seekReq)) pos = p;
             level = Math.max(peak, level * 0.85f);

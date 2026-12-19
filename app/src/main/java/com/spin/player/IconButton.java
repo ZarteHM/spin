@@ -29,7 +29,11 @@ public class IconButton extends View {
         setHapticFeedbackEnabled(true);
     }
 
+    private int iconRes;
+
     public void setIcon(int res) {
+        if (res == iconRes && icon != null) return; // même icône : rien à refaire
+        iconRes = res;
         icon = getContext().getDrawable(res).mutate();
         invalidate();
     }

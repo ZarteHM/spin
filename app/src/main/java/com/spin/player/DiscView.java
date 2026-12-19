@@ -104,8 +104,8 @@ public class DiscView extends View {
     /** Matières dessinées dans une texture qui tourne avec le disque. */
     private static boolean textured(int st) { return st == V_MARBLE || st == V_CINC || st == V_SPLATTER || st == V_SMOKE || st == V_GALAXY; }
     /** Couches fixes (la lumière ne tourne pas) : sous la partie qui tourne, et par-dessus. */
-    private Bitmap under, over, marble;
-    private String layerKey, marbleKey;
+    private Bitmap under, over;
+    private String layerKey;
     private final Paint bp = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final android.graphics.Path path = new android.graphics.Path();
 
@@ -139,11 +139,36 @@ public class DiscView extends View {
         return t == null ? 7 : t.albumKey().hashCode();
     }
 
-    private void buildLayers(float D, float L, int style, int acc) {
+    /** Travail lourd (sillons, textures) : sur un fil à part, l'image d'avant reste affichée en attendant. */
+    private static final java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "spin-disc");
+        t.setPriority(Thread.MIN_PRIORITY + 1);
+        return t;
+    });
+    private String pendingLayers, pendingTex;
+
+    private void ensureLayers(float D, float L, int style, int acc) {
         long sd = seed();
         String key = Math.round(D) + "/" + style + "/" + (style == V_BLACK || style == V_PICTURE ? 0 : acc) + "/" + sd;
         if (key.equals(layerKey)) return;
-        layerKey = key;
+        if (under == null) {               // premier affichage : tout de suite
+            Bitmap[] r = buildLayers(D, L, style, acc, sd);
+            under = r[0]; over = r[1]; layerKey = key;
+            return;
+        }
+        if (key.equals(pendingLayers)) return;
+        pendingLayers = key;
+        worker.execute(() -> {
+            Bitmap[] r = buildLayers(D, L, style, acc, sd);
+            post(() -> {
+                if (!key.equals(pendingLayers)) return;
+                under = r[0]; over = r[1]; layerKey = key; pendingLayers = null;
+                invalidate();
+            });
+        });
+    }
+
+    private Bitmap[] buildLayers(float D, float L, int style, int acc, long sd) {
         int S = (int) Math.ceil(2 * (D * 1.12f + 14 * d));
         float o = S / 2f;
         java.util.Random rnd = new java.util.Random(sd);
@@ -152,7 +177,7 @@ public class DiscView extends View {
         int tintAcc = style == V_SMOKE ? 0xFF6A6A78 : acc;
 
         // dessous : ombre portée et couleur de la galette
-        under = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
+        Bitmap under = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
         Canvas uc = new Canvas(under);
         Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
         // la lumière vient d'en haut à droite : l'ombre tombe en bas à gauche
@@ -179,7 +204,7 @@ public class DiscView extends View {
         }
 
         // dessus : sillons, plages, zone de fin, reflets fixes, tranche
-        over = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
+        Bitmap over = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
         Canvas oc = new Canvas(over);
         q.setStyle(Paint.Style.STROKE);
         float rOut = D * 0.972f, rIn = D * 0.49f;
@@ -254,6 +279,7 @@ public class DiscView extends View {
         q.setStrokeWidth(1f * d);
         q.setColor(0x26000000);
         oc.drawCircle(o, o, rOut + 1.5f * d, q);
+        return new Bitmap[]{under, over};
     }
 
     // ---------- matières en texture ----------
@@ -261,23 +287,41 @@ public class DiscView extends View {
     private String texKey;
 
     /** Texture de la matière (calculée une fois par album et par matière). */
+    private int texStyle = -1;
+
+    /** Texture prête pour cette matière, ou null le temps qu'elle se calcule. */
     private Bitmap texture(int style, int acc) {
-        if (style == V_MARBLE) { buildMarble(acc); return marble; }
         int p0 = Style.paletteColor(0, acc), p1 = Style.paletteColor(1, Style.mix(acc, 0xFFFFFFFF, 0.5f)),
                 p2 = Style.paletteColor(2, Style.mix(acc, 0xFF000000, 0.4f));
-        String key = style + "/" + p0 + "/" + p1 + "/" + p2 + "/" + seed();
+        long sd = seed();
+        String key = style + "/" + p0 + "/" + p1 + "/" + p2 + "/" + sd;
         if (key.equals(texKey) && tex != null) return tex;
-        texKey = key;
-        java.util.Random r = new java.util.Random(seed() * 31 + style);
+        if (!key.equals(pendingTex)) {
+            pendingTex = key;
+            worker.execute(() -> {
+                Bitmap b = makeTexture(style, sd, p0, p1, p2);
+                post(() -> {
+                    if (!key.equals(pendingTex)) return;
+                    tex = b; texKey = key; texStyle = style; pendingTex = null;
+                    invalidate();
+                });
+            });
+        }
+        // en attendant : l'ancienne texture si c'est la même matière (autre album), sinon rien
+        return texStyle == style ? tex : null;
+    }
+
+    private static Bitmap makeTexture(int style, long sd, int p0, int p1, int p2) {
+        java.util.Random r = new java.util.Random(sd * 31 + style);
         float[] g = new float[64 * 64];
         for (int i = 0; i < g.length; i++) g[i] = r.nextFloat();
         switch (style) {
-            case V_CINC: tex = colorInColor(g, p0, p1); break;
-            case V_SPLATTER: tex = splatter(r, p0, p1, p2); break;
-            case V_SMOKE: tex = smoke(g); break;
-            default: tex = galaxy(g, r, p0, p1, p2); break;
+            case V_MARBLE: return marble(sd, p0, p1, p2);
+            case V_CINC: return colorInColor(g, p0, p1);
+            case V_SPLATTER: return splatter(r, p0, p1, p2);
+            case V_SMOKE: return smoke(g);
+            default: return galaxy(g, r, p0, p1, p2);
         }
-        return tex;
     }
 
     private static float fbm(float[] g, float x, float y, int oct) {
@@ -437,6 +481,9 @@ public class DiscView extends View {
 
     // ---------- liquide : une chambre de liquide pailleté qui traîne derrière le disque ----------
     private float[][] flakes;
+    private Shader liqShader;
+    private String liqKey;
+    private final Matrix liqM = new Matrix();
     private double liqPos, liqVel, lastAngleDeg = Double.NaN;
 
     private void drawLiquid(Canvas c, float cx, float cy, float D, float L, int acc, float angle) {
@@ -462,12 +509,15 @@ public class DiscView extends View {
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(rB - rA);
         float mid = (rA + rB) / 2;
-        Shader sw = new SweepGradient(cx, cy, new int[]{Style.alpha(liq, 0xA8), Style.alpha(Style.mix(liq, liq2, 0.6f), 0xA0), Style.alpha(liq, 0xA8),
-                Style.alpha(Style.mix(liq, 0xFF000000, 0.3f), 0xB0), Style.alpha(liq, 0xA8)}, null);
-        Matrix mm = new Matrix();
-        mm.setRotate((float) liqPos, cx, cy);
-        sw.setLocalMatrix(mm);
-        p.setShader(sw);
+        String lk = cx + "/" + cy + "/" + liq + "/" + liq2;
+        if (liqShader == null || !lk.equals(liqKey)) {
+            liqKey = lk;
+            liqShader = new SweepGradient(cx, cy, new int[]{Style.alpha(liq, 0xA8), Style.alpha(Style.mix(liq, liq2, 0.6f), 0xA0), Style.alpha(liq, 0xA8),
+                    Style.alpha(Style.mix(liq, 0xFF000000, 0.3f), 0xB0), Style.alpha(liq, 0xA8)}, null);
+        }
+        liqM.setRotate((float) liqPos, cx, cy);
+        liqShader.setLocalMatrix(liqM);
+        p.setShader(liqShader);
         c.drawCircle(cx, cy, mid, p);
         p.setShader(null);
         // paillettes : elles scintillent quand elles passent dans la lumière (en haut à droite)
@@ -556,19 +606,13 @@ public class DiscView extends View {
         }
     }
 
-    /** Marbre procédural : volutes entre l'accent, une teinte claire et une teinte sombre. */
-    private void buildMarble(int acc) {
-        int p0 = Style.paletteColor(0, acc), p1 = Style.paletteColor(1, Style.mix(acc, 0xFFFFFFFF, 0.5f)),
-                p2 = Style.paletteColor(2, Style.mix(acc, 0xFF000000, 0.4f));
-        String key = p0 + "/" + p1 + "/" + p2 + "/" + seed();
-        if (key.equals(marbleKey)) return;
-        marbleKey = key;
+    /** Marbre procédural : volutes entre la couleur principale, une teinte claire et une teinte sombre. */
+    private static Bitmap marble(long sd, int p0, int p1, int p2) {
         int n = 256;
         int[] px = new int[n * n];
-        java.util.Random r = new java.util.Random(seed());
+        java.util.Random r = new java.util.Random(sd);
         float[] g = new float[64 * 64];
         for (int i = 0; i < g.length; i++) g[i] = r.nextFloat();
-        // les trois couleurs de la pochette, en volutes
         int c0 = Style.mix(p2, 0xFF000000, 0.35f), c1 = p0, c2 = Style.mix(p1, 0xFFFFFFFF, 0.25f);
         float ph = r.nextFloat() * 6f;
         for (int y = 0; y < n; y++)
@@ -579,7 +623,7 @@ public class DiscView extends View {
                 int col = v < 0.5f ? Style.mix(c0, c1, v * 2) : Style.mix(c1, c2, (v - 0.5f) * 2);
                 px[y * n + x] = col | 0xFF000000;
             }
-        marble = Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888);
+        return Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888);
     }
 
     private static float noise(float[] g, float x, float y) {
@@ -591,8 +635,16 @@ public class DiscView extends View {
         return (a + (b - a) * fx) + ((c + (e - c) * fx) - (a + (b - a) * fx)) * fy;
     }
 
+    /** Un shader par image (pochette, texture), réutilisé d'une image à l'autre. */
+    private final java.util.Map<Bitmap, BitmapShader> shaders = new java.util.WeakHashMap<>();
+
     private void drawBitmapCircle(Canvas c, Bitmap b, float cx, float cy, float r, float angle) {
-        BitmapShader sh = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        BitmapShader sh = shaders.get(b);
+        if (sh == null) {
+            if (shaders.size() > 6) shaders.clear();
+            sh = new BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            shaders.put(b, sh);
+        }
         float sc = 2 * r / Math.min(b.getWidth(), b.getHeight());
         m.setScale(sc, sc);
         m.postTranslate(cx - b.getWidth() * sc / 2f, cy - b.getHeight() * sc / 2f);
@@ -622,7 +674,26 @@ public class DiscView extends View {
         return grain;
     }
 
+    private Bitmap glassBmp;
+    private String glassKey;
+
+    /** La plaque de verre ne bouge pas : dessinée une fois dans une image, puis recopiée. */
     private void drawGlass(Canvas c, float cx, float cy, float R) {
+        float half = R + 14 * d;
+        float ext = half * 1.25f;
+        String key = cx + "/" + cy + "/" + R;
+        if (glassBmp == null || !key.equals(glassKey)) {
+            glassKey = key;
+            int bw = (int) Math.ceil(2 * ext), bh = (int) Math.ceil(2 * ext + 16 * d);
+            glassBmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+            Canvas gc = new Canvas(glassBmp);
+            gc.translate(ext - cx, ext - cy);
+            paintGlass(gc, cx, cy, R);
+        }
+        c.drawBitmap(glassBmp, cx - ext, cy - ext, bp);
+    }
+
+    private void paintGlass(Canvas c, float cx, float cy, float R) {
         float half = R + 14 * d, rad = 34 * d;
         rf.set(cx - half, cy - half, cx + half, cy + half);
         p.setStyle(Paint.Style.FILL);
@@ -652,6 +723,9 @@ public class DiscView extends View {
     }
 
     private double rot, lastPos, rotDelta;
+    private Shader irisShader, labelShine, spindle;
+    private String irisKey;
+    private float labelShineX = Float.NaN, labelShineY = Float.NaN;
     private Tape lastTape;
 
     /** Animation du cœur quand on aime le morceau. */
@@ -674,7 +748,7 @@ public class DiscView extends View {
         boolean liked = Likes.liked(getContext(), cur);
         if (style == V_PICTURE && cov == null) style = V_BLACK;
         int layerAcc = Style.paletteColor(0, Style.targetAccent(getContext(), pl != null ? pl.coverAccent : 0));
-        buildLayers(D, L, style, layerAcc);
+        ensureLayers(D, L, style, layerAcc);
         boolean scrub = engine.scrubbing || touching;
         touchGlow += ((scrub ? 1f : 0f) - touchGlow) * 0.2f;
 
@@ -726,7 +800,11 @@ public class DiscView extends View {
         }
 
         c.drawBitmap(under, cx - under.getWidth() / 2f, cy - under.getHeight() / 2f, bp);
-        if (textured(style)) drawBitmapCircle(c, texture(style, layerAcc), cx, cy, D, angle);
+        if (textured(style)) {
+            Bitmap tx = texture(style, layerAcc);
+            if (tx != null) drawBitmapCircle(c, tx, cx, cy, D, angle);
+            else { p.setStyle(Paint.Style.FILL); p.setColor(style == V_SMOKE ? 0x50202028 : Style.mix(layerAcc, 0xFF000000, 0.4f) | 0xFF000000); c.drawCircle(cx, cy, D, p); }
+        }
         else if (style == V_PICTURE) drawBitmapCircle(c, cov, cx, cy, D, angle);
         else if (style == V_LIQUID) drawLiquid(c, cx, cy, D, L, layerAcc, angle);
         else if (style == V_ZOETROPE) drawZoetrope(c, cx, cy, D, L, layerAcc, angle, (float) Math.toDegrees(rotDelta));
@@ -735,12 +813,17 @@ public class DiscView extends View {
         // aimé : reflet irisé (fixe) sur toute la galette
         if (liked) {
             p.setStyle(Paint.Style.FILL);
+            String ik = cx + "/" + cy + "/" + D;
+            if (irisShader == null || !ik.equals(irisKey)) {
+            irisKey = ik;
             Shader mask = new RadialGradient(cx, cy, D, new int[]{0, 0, 0xFFFFFFFF, 0xFFFFFFFF},
                     new float[]{0f, L / D, 0.62f, 1f}, Shader.TileMode.CLAMP);
             Shader iris = new SweepGradient(cx, cy, new int[]{0x00FF6FA8, 0x30FF6FA8, 0x2CFFC145, 0x287CF2C2, 0x2C5CC8FF, 0x30B79CFF, 0x00B79CFF,
                     0x00FF6FA8, 0x26FF6FA8, 0x22FFC145, 0x1E7CF2C2, 0x225CC8FF, 0x00B79CFF},
                     new float[]{0.18f, 0.24f, 0.29f, 0.34f, 0.39f, 0.44f, 0.5f, 0.68f, 0.74f, 0.79f, 0.84f, 0.89f, 0.95f});
-            p.setShader(new android.graphics.ComposeShader(mask, iris, android.graphics.PorterDuff.Mode.SRC_IN));
+            irisShader = new android.graphics.ComposeShader(mask, iris, android.graphics.PorterDuff.Mode.SRC_IN);
+            }
+            p.setShader(irisShader);
             c.drawCircle(cx, cy, D, p);
             p.setShader(null);
         }
@@ -798,8 +881,14 @@ public class DiscView extends View {
             p.setColor(0x50000000);
             c.drawCircle(cx, cy, L, p);
             p.setStyle(Paint.Style.FILL);
-            p.setShader(new SweepGradient(cx, cy, new int[]{0, 0x18FFFFFF, 0, 0, 0x10FFFFFF, 0},
-                    new float[]{0.28f, 0.355f, 0.43f, 0.78f, 0.855f, 0.93f}));
+            if (labelShine == null || labelShineX != cx || labelShineY != cy) {
+                labelShineX = cx; labelShineY = cy;
+                labelShine = new SweepGradient(cx, cy, new int[]{0, 0x18FFFFFF, 0, 0, 0x10FFFFFF, 0},
+                        new float[]{0.28f, 0.355f, 0.43f, 0.78f, 0.855f, 0.93f});
+                float sp0 = 4.5f * d;
+                spindle = new RadialGradient(cx - sp0 * 0.3f, cy - sp0 * 0.3f, sp0 * 1.6f, 0xFFF2F3F5, 0xFF6E7078, Shader.TileMode.CLAMP);
+            }
+            p.setShader(labelShine);
             c.drawCircle(cx, cy, L, p);
             p.setShader(null);
         }
@@ -818,7 +907,10 @@ public class DiscView extends View {
 
         // axe métallique
         float sp = 4.5f * d;
-        p.setShader(new RadialGradient(cx - sp * 0.3f, cy - sp * 0.3f, sp * 1.6f, 0xFFF2F3F5, 0xFF6E7078, Shader.TileMode.CLAMP));
+        if (spindle == null || labelShineX != cx || labelShineY != cy) {
+            spindle = new RadialGradient(cx - sp * 0.3f, cy - sp * 0.3f, sp * 1.6f, 0xFFF2F3F5, 0xFF6E7078, Shader.TileMode.CLAMP);
+        }
+        p.setShader(spindle);
         c.drawCircle(cx, cy, sp, p);
         p.setShader(null);
         p.setColor(0x66000000);

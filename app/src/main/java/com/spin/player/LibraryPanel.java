@@ -2038,8 +2038,13 @@ final class LibraryPanel extends LinearLayout {
             }
             boolean pl = player.playing();
             if (pl != lastPlaying) { lastPlaying = pl; play.setIcon(pl ? R.drawable.ic_pause : R.drawable.ic_play); }
-            invalidate();
+            // la barre de progression : on ne redessine que si elle avance d'un pixel
+            int len = player.engine.length();
+            int px = len > 0 ? (int) (Math.min(1, player.engine.pos / len) * getWidth()) : -1;
+            if (px != lastPx || Style.accent != lastAcc) { lastPx = px; lastAcc = Style.accent; invalidate(); }
         }
+
+        private int lastPx = -2, lastAcc;
 
         @Override
         protected void dispatchDraw(Canvas c) {
