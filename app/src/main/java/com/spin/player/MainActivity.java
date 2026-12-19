@@ -93,7 +93,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(dp(8), 0, dp(8), 0);
         IconButton down = new IconButton(this, R.drawable.ic_library, 24, "Bibliothèque");
-        down.setOnClickListener(v -> openLibrary(library.tab() == LibraryPanel.T_QUEUE ? LibraryPanel.T_ALBUMS : -1));
+        down.setOnClickListener(v -> openLibrary(library.tab() == LibraryPanel.T_QUEUE ? LibraryPanel.T_HOME : -1));
         top.addView(down, new LinearLayout.LayoutParams(dp(48), dp(48)));
         LinearLayout ctx = new LinearLayout(this);
         ctx.setOrientation(LinearLayout.VERTICAL);
@@ -114,7 +114,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         contextView.setEllipsize(TextUtils.TruncateAt.END);
         contextView.setGravity(Gravity.CENTER);
         ctx.addView(contextView, new LinearLayout.LayoutParams(-2, -2));
-        ctx.setOnClickListener(v -> openLibrary(-1));
+        ctx.setOnClickListener(v -> { if (!openAlbumOf(player.current())) openLibrary(-1); });
         top.addView(ctx, new LinearLayout.LayoutParams(0, -2, 1));
         IconButton more = new IconButton(this, R.drawable.ic_more, 24, "Menu de Spin v" + appVersion());
         more.setOnClickListener(v -> showMenu());
@@ -149,7 +149,38 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, -2);
         al.topMargin = dp(2);
         info.addView(artistView, al);
-        info.setOnClickListener(v -> openLibrary(LibraryPanel.T_QUEUE));
+        // titre → l'album, artiste → sa page
+        titleView.setOnClickListener(v -> { if (!openAlbumOf(player.current())) openLibrary(LibraryPanel.T_QUEUE); });
+        artistView.setOnClickListener(v -> {
+            Track t = player.current();
+            if (t != null && library.openArtist(t.artist)) revealLibrary();
+        });
+        titleView.setBackground(Style.ripple(null, dp(8)));
+        artistView.setBackground(Style.ripple(null, dp(8)));
+        // qualité du fichier et DJ en cours
+        LinearLayout chips = new LinearLayout(this);
+        chips.setGravity(Gravity.CENTER_VERTICAL);
+        qualityView = chip(Style.TEXT2, Style.SURFACE2);
+        chips.addView(qualityView);
+        hiResView = chip(0xFF101014, 0xFFE8C46A);
+        hiResView.setText("HI-RES");
+        hiResView.setTypeface(Style.black());
+        hiResView.setLetterSpacing(0.08f);
+        LinearLayout.LayoutParams hl = new LinearLayout.LayoutParams(-2, -2);
+        hl.leftMargin = dp(6);
+        chips.addView(hiResView, hl);
+        djView = chip(Style.TEXT, Style.SURFACE2);
+        djView.setOnClickListener(v -> new Sheet(this).title("DJ « " + DJ.NAMES[Math.max(0, player.dj)] + " »",
+                        "Il prolonge la file tout seul, à partir de votre bibliothèque")
+                .add(R.drawable.ic_dj, "Changer de DJ", () -> library.djMenu(player.current()))
+                .add(R.drawable.ic_close, "Arrêter le DJ", () -> { player.stopDj(); toast("DJ arrêté"); })
+                .show());
+        LinearLayout.LayoutParams jl = new LinearLayout.LayoutParams(-2, -2);
+        jl.leftMargin = dp(6);
+        chips.addView(djView, jl);
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
+        cl.topMargin = dp(10);
+        info.addView(chips, cl);
         root.addView(info, new LinearLayout.LayoutParams(-1, -2));
 
         // l'onde
@@ -262,7 +293,66 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         for (IconButton ib : new IconButton[]{shufBtn, repBtn, revBtn, fxBtn}) ib.invalidate();
     }
 
+    private TextView qualityView, hiResView, djView;
+    private String lastQuality = "", lastDj = "";
+
+    private TextView chip(int fg, int bg) {
+        TextView t = new TextView(this);
+        t.setTextSize(11);
+        t.setTypeface(Style.medium());
+        t.setTextColor(fg);
+        t.setSingleLine(true);
+        t.setPadding(dp(9), dp(3), dp(9), dp(3));
+        t.setBackground(Style.round(bg, dp(8)));
+        t.setVisibility(View.GONE);
+        return t;
+    }
+
+    /** « FLAC · 24 bits · 96 kHz », « MP3 · 320 kbit/s · 44,1 kHz »… */
+    static String quality(Tape tp) {
+        if (tp == null || tp.codec == null) return "";
+        StringBuilder b = new StringBuilder(tp.codec);
+        if (tp.lossless && tp.srcBits > 0) b.append(" · ").append(tp.srcBits).append(" bits");
+        else if (!tp.lossless && tp.srcKbps > 0) b.append(" · ").append(tp.srcKbps).append(" kbit/s");
+        if (tp.srcRate > 0) {
+            String k = tp.srcRate % 1000 == 0 ? String.valueOf(tp.srcRate / 1000)
+                    : String.format(java.util.Locale.FRANCE, "%.1f", tp.srcRate / 1000f);
+            b.append(" · ").append(k).append(" kHz");
+        }
+        if (tp.srcChannels == 1) b.append(" · mono");
+        else if (tp.srcChannels > 2) b.append(" · ").append(tp.srcChannels).append(" canaux");
+        return b.toString();
+    }
+
+    private void refreshInfoChips() {
+        Tape tp = engine.tape();
+        String q = tp != null && tp.track == player.current() ? quality(tp) : "";
+        if (!q.equals(lastQuality)) {
+            lastQuality = q;
+            qualityView.setText(q);
+            qualityView.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
+            boolean hi = tp != null && tp.lossless && (tp.srcRate > 48000 || tp.srcBits > 16);
+            hiResView.setVisibility(hi ? View.VISIBLE : View.GONE);
+        }
+        String dj = player.dj >= 0 ? "DJ · " + DJ.NAMES[player.dj] : "";
+        if (!dj.equals(lastDj)) {
+            lastDj = dj;
+            djView.setText(dj);
+            djView.setVisibility(dj.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        djView.setTextColor(Style.accent);
+        djView.setBackground(Style.round(Style.alpha(Style.accent, 0x26), dp(8)));
+    }
+
+    /** Ouvre la bibliothèque sur l'album du morceau. */
+    private boolean openAlbumOf(Track t) {
+        if (t == null || !library.openAlbum(t)) return false;
+        revealLibrary();
+        return true;
+    }
+
     private void refreshNowPlaying() {
+        refreshInfoChips();
         if (player.version == lastVersion) return;
         lastVersion = player.version;
         Track t = player.current();
@@ -288,6 +378,10 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         Servers.refresh(this, false, library::indexChanged);
         if (tab >= 0 && tab != library.tab()) library.showTab(tab);
         else library.refresh();
+        revealLibrary();
+    }
+
+    private void revealLibrary() {
         if (library.getVisibility() != View.VISIBLE) {
             library.setVisibility(View.VISIBLE);
             library.setTranslationY(dp(60));
@@ -661,6 +755,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
                 .add(R.drawable.ic_library, "Bibliothèque", () -> openLibrary(-1))
                 .add(R.drawable.ic_server, "Sources de musique", sourcesSummary(), () -> openLibrary(LibraryPanel.T_SOURCES))
                 .add(R.drawable.ic_tune, "Couleur de bande", "Effets : pleurage, souffle, lo-fi…", () -> showFx(true))
+                .add(R.drawable.ic_dj, "Lancer un DJ", player.dj >= 0 ? "En cours : " + DJ.NAMES[player.dj] : "Il choisit les morceaux pour vous", () -> library.djMenu(player.current()))
+                .add(R.drawable.ic_album, "Vinyle", Style.VINYL_NAMES[Style.vinylMode(this)], this::showVinyls)
                 .add(R.drawable.ic_palette, "Couleur d'accent", Style.ACCENT_NAMES[Style.accentMode(this)], this::showAccents)
                 .add(R.drawable.ic_update, "Rechercher une mise à jour", null, () -> checkUpdates(true))
                 .show();
@@ -673,6 +769,18 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         if (Jellyfin.connected(this)) l.add("Jellyfin");
         if (Plex.connected(this)) l.add("Plex");
         return l.isEmpty() ? "Dossiers, Jellyfin, Plex" : android.text.TextUtils.join(" · ", l);
+    }
+
+    private void showVinyls() {
+        Sheet sh = new Sheet(this).title("Vinyle", "La matière du disque qui tourne");
+        int cur = Style.vinylMode(this);
+        int acc = Style.targetAccent(this, player.coverAccent);
+        int[] sw = {0xFF121215, Style.mix(acc, 0xFF000000, 0.38f), Style.alpha(acc, 0x88), acc, 0};
+        for (int i = 0; i < Style.VINYL_NAMES.length; i++) {
+            final int which = i;
+            sh.swatch(sw[i], Style.VINYL_NAMES[i], i == cur, () -> { Style.setVinylMode(this, which); disc.invalidate(); });
+        }
+        sh.show();
     }
 
     private void showAccents() {

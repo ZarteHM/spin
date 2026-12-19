@@ -153,6 +153,7 @@ final class Library {
                 Long km = knownMod.get(uri);
                 if (t == null || km == null || km != mod) t = readTags(c, uri, name, folder);
                 if (t.albumRef == null) t.albumRef = folder;
+                t.added = mod;
                 out.add(t);
                 mods.put(uri, mod);
                 count[0]++;
@@ -207,7 +208,7 @@ final class Library {
 
     // ---------- regroupements ----------
     static final class Group {
-        final String name; String sub, artist; final List<Track> tracks = new ArrayList<>();
+        final String name; String sub, artist, key; final List<Track> tracks = new ArrayList<>();
         Group(String n) { name = n; }
     }
 
@@ -234,7 +235,7 @@ final class Library {
         for (Track t : tracks) {
             String k = t.albumKey();
             Group g = m.get(k);
-            if (g == null) { g = new Group(t.album == null || t.album.isEmpty() ? "Album inconnu" : t.album); m.put(k, g); }
+            if (g == null) { g = new Group(t.album == null || t.album.isEmpty() ? "Album inconnu" : t.album); g.key = k; m.put(k, g); }
             g.tracks.add(t);
         }
         for (Group g : m.values()) {

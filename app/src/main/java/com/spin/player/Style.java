@@ -38,6 +38,10 @@ final class Style {
     static Typeface regular() { return Typeface.create("sans-serif", Typeface.NORMAL); }
     static Typeface black() { return Typeface.create("sans-serif-black", Typeface.NORMAL); }
 
+    static final String[] VINYL_NAMES = {"Noir", "Couleur de l'album", "Translucide", "Marbré", "Picture disc"};
+    static int vinylMode(Context c) { return c.getSharedPreferences("spin", Context.MODE_PRIVATE).getInt("vinyl", 0); }
+    static void setVinylMode(Context c, int m) { c.getSharedPreferences("spin", Context.MODE_PRIVATE).edit().putInt("vinyl", m).apply(); }
+
     static int accentMode(Context c) { return c.getSharedPreferences("spin", Context.MODE_PRIVATE).getInt("accent", 0); }
     static void setAccentMode(Context c, int m) { c.getSharedPreferences("spin", Context.MODE_PRIVATE).edit().putInt("accent", m).apply(); }
 

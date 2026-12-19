@@ -426,6 +426,23 @@ final class Plex {
         return out;
     }
 
+    /** Listes de lecture audio du serveur : {ratingKey, titre, nombre}. */
+    static List<String[]> playlists(Context c) throws IOException {
+        List<String[]> out = new java.util.ArrayList<>();
+        for (JSONObject o : metadata(get(c, "/playlists?playlistType=audio")))
+            out.add(new String[]{o.optString("ratingKey"), o.optString("title", "?"), String.valueOf(o.optInt("leafCount", -1))});
+        return out;
+    }
+
+    static List<Track> playlistItems(Context c, String id) throws IOException {
+        List<Track> out = new java.util.ArrayList<>();
+        for (JSONObject o : metadata(get(c, "/playlists/" + id + "/items"))) {
+            Track t = parseTrack(o);
+            if (t != null) out.add(t);
+        }
+        return out;
+    }
+
     private static Track parseTrack(JSONObject o) {
         {
             String part = null;
@@ -437,6 +454,8 @@ final class Plex {
             }
             if (part == null) return null;
             Track t = new Track(Track.PLEX, o.optString("ratingKey"));
+            if (media != null && media.optJSONObject(0) != null) t.kbps = media.optJSONObject(0).optInt("bitrate");
+            t.added = o.optLong("addedAt") * 1000;
             t.title = o.optString("title", "?");
             String oa = o.optString("originalTitle", "");
             t.artist = !oa.isEmpty() ? oa : o.optString("grandparentTitle", null);

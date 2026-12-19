@@ -17,6 +17,10 @@ final class Track {
     String albumRef;
     /** PLEX : chemin du fichier sur le serveur (/library/parts/…). */
     String path;
+    /** Débit annoncé par le serveur (kbit/s), 0 si inconnu. */
+    int kbps;
+    /** Date d'ajout (ms depuis 1970), 0 si inconnue. */
+    long added;
     /** Genre(s), séparés par « ; ». */
     String genre;
 
@@ -53,7 +57,7 @@ final class Track {
         try {
             return new JSONObject().put("k", kind).put("r", ref).put("t", title).put("a", artist)
                     .put("al", album).put("d", durationMs).put("n", number).put("ar", albumRef).put("p", path)
-                    .put("g", genre == null ? "" : genre);
+                    .put("g", genre == null ? "" : genre).put("kb", kbps).put("ad", added);
         } catch (JSONException e) {
             return new JSONObject();
         }
@@ -70,6 +74,8 @@ final class Track {
         t.path = o.optString("p", null);
         String g = o.optString("g", "");
         t.genre = g.isEmpty() ? null : g;
+        t.kbps = o.optInt("kb");
+        t.added = o.optLong("ad");
         return t;
     }
 

@@ -56,16 +56,25 @@ final class LibraryPanel extends LinearLayout {
         void showMenu();
     }
 
-    static final String[] TABS = {"Albums", "Artistes", "Morceaux", "Genres", "File"};
-    static final int T_ALBUMS = 0, T_ARTISTS = 1, T_TRACKS = 2, T_GENRES = 3, T_QUEUE = 4;
+    static final String[] TABS = {"Accueil", "Albums", "Artistes", "Morceaux", "Genres", "Listes", "File"};
+    static final int T_HOME = 0, T_ALBUMS = 1, T_ARTISTS = 2, T_TRACKS = 3, T_GENRES = 4, T_PLAYLISTS = 5, T_QUEUE = 6;
     /** Écran Sources (dossiers et serveurs) : hors des onglets. */
-    static final int T_SOURCES = 5;
+    static final int T_SOURCES = 7;
+
+    /** Affichages : grandes pochettes (2 colonnes), petites (3 colonnes), liste. */
+    static final int V_LARGE = 0, V_SMALL = 1, V_LIST = 2;
 
     /** Une ligne (ou une case de grille). */
     static final class Row {
         String title, sub, right, cover, number;
         int icon;
         boolean action, current, round, warn, section;
+        /** En liste : une tuile d'icône ; en grille : la pochette. */
+        boolean iconTile;
+        /** Carrousel horizontal (accueil) ; style : 0 pochettes, 1 cartes DJ. */
+        List<Row> carousel;
+        int carouselStyle;
+        int tint;
         Runnable click, longClick;
     }
 
@@ -86,7 +95,35 @@ final class LibraryPanel extends LinearLayout {
         Runnable emptyRun;
         Runnable reload;
         boolean grid;
+        /** Affichage réglable (clé de préférence) ; null : fixe. */
+        String viewKey;
+        int viewDefault = V_LARGE;
         Header header;
+    }
+
+    private int viewMode(Page p) {
+        if (p.viewKey == null) return p.grid ? V_LARGE : V_LIST;
+        return getContext().getSharedPreferences("spin", Context.MODE_PRIVATE).getInt("view_" + p.viewKey, p.viewDefault);
+    }
+
+    private void cycleView() {
+        Page p = top();
+        if (p.viewKey == null) return;
+        int m = (viewMode(p) + 1) % 3;
+        getContext().getSharedPreferences("spin", Context.MODE_PRIVATE).edit().putInt("view_" + p.viewKey, m).apply();
+        host.toast(m == V_LARGE ? "Grandes pochettes" : m == V_SMALL ? "Petites pochettes" : "Liste");
+        updateViewBtn();
+        filter();
+    }
+
+    private void updateViewBtn() {
+        Page p = stack.isEmpty() ? null : top();
+        boolean on = p != null && p.viewKey != null && p.form == null;
+        viewBtn.setVisibility(on ? VISIBLE : GONE);
+        if (on) {
+            int m = viewMode(p);
+            viewBtn.setIcon(m == V_LARGE ? R.drawable.ic_grid : m == V_SMALL ? R.drawable.ic_grid_small : R.drawable.ic_list);
+        }
     }
 
     private final Host host;
@@ -95,7 +132,7 @@ final class LibraryPanel extends LinearLayout {
     private final Handler h = new Handler(Looper.getMainLooper());
     private final List<Page> stack = new ArrayList<>();
     private final TextView title;
-    private final IconButton back, searchBtn;
+    private final IconButton back, searchBtn, viewBtn;
     private final EditText search;
     private final View searchBox;
     private final ListView list;
@@ -107,7 +144,7 @@ final class LibraryPanel extends LinearLayout {
     private final List<TextView> tabViews = new ArrayList<>();
     private final Adapter adapter = new Adapter();
     private List<Object> shown = new ArrayList<>();
-    private int tab = T_ALBUMS, prevTab = -1;
+    private int tab = T_HOME, prevTab = -1;
     private int lastQueueVersion = -1;
     private final MiniPlayer mini;
 
@@ -140,6 +177,9 @@ final class LibraryPanel extends LinearLayout {
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setPadding(dp(8), 0, dp(8), 0);
         top.addView(title, new LayoutParams(0, -2, 1));
+        viewBtn = new IconButton(c, R.drawable.ic_grid, 22, "Affichage");
+        viewBtn.setOnClickListener(v -> cycleView());
+        top.addView(viewBtn, new LayoutParams(dp(48), dp(48)));
         searchBtn = new IconButton(c, R.drawable.ic_search, 24, "Rechercher");
         searchBtn.setOnClickListener(v -> toggleSearch());
         top.addView(searchBtn, new LayoutParams(dp(48), dp(48)));
@@ -393,8 +433,10 @@ final class LibraryPanel extends LinearLayout {
             list.setVisibility(GONE);
             emptyBox.setVisibility(GONE);
             searchBtn.setVisibility(GONE);
+            updateViewBtn();
             return;
         }
+        updateViewBtn();
         searchBtn.setVisibility(tab == T_SOURCES ? GONE : VISIBLE);
         list.setVisibility(VISIBLE);
         filter();
@@ -412,16 +454,27 @@ final class LibraryPanel extends LinearLayout {
         String q = fold(search.getText().toString().trim());
         List<Row> rows = new ArrayList<>();
         for (Row r : p.rows) {
+            if (r.carousel != null) {
+                if (q.isEmpty()) rows.add(r);
+                else for (Row x : r.carousel) if (x.carouselStyle == 0 && (fold(x.title).contains(q) || fold(x.sub).contains(q))) rows.add(x);
+                continue;
+            }
             if (q.isEmpty() || !r.action && (fold(r.title).contains(q) || fold(r.sub).contains(q))) rows.add(r);
         }
         List<Object> out = new ArrayList<>();
         if (p.header != null && q.isEmpty() && !p.rows.isEmpty()) out.add(p.header);
-        if (p.grid) {
-            List<Row> acts = new ArrayList<>(), cells = new ArrayList<>();
-            for (Row r : rows) (r.action ? acts : cells).add(r);
-            out.addAll(acts);
-            for (int i = 0; i < cells.size(); i += 2)
-                out.add(new Row[]{cells.get(i), i + 1 < cells.size() ? cells.get(i + 1) : null});
+        int mode = viewMode(p);
+        if (mode != V_LIST) {
+            int cols = mode == V_LARGE ? 2 : 3;
+            List<Row> cells = new ArrayList<>();
+            for (Row r : rows) {
+                if (r.action || r.section || r.carousel != null) {
+                    // une ligne pleine coupe la grille
+                    flushCells(out, cells, cols);
+                    out.add(r);
+                } else cells.add(r);
+            }
+            flushCells(out, cells, cols);
         } else out.addAll(rows);
         shown = out;
         adapter.notifyDataSetChanged();
@@ -439,6 +492,15 @@ final class LibraryPanel extends LinearLayout {
         }
     }
 
+    private static void flushCells(List<Object> out, List<Row> cells, int cols) {
+        for (int i = 0; i < cells.size(); i += cols) {
+            Row[] line = new Row[cols];
+            for (int k = 0; k < cols && i + k < cells.size(); k++) line[k] = cells.get(i + k);
+            out.add(line);
+        }
+        cells.clear();
+    }
+
     private void hideKeyboard() {
         InputMethodManager im = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         if (im != null) im.hideSoftInputFromWindow(getWindowToken(), 0);
@@ -454,6 +516,8 @@ final class LibraryPanel extends LinearLayout {
                 emptyLibrary(p);
                 return p;
             }
+            case T_HOME: return homePage();
+            case T_PLAYLISTS: return playlistsPage();
             case T_ALBUMS: return albumsPage("Albums", Library.albums(getContext()), null);
             case T_ARTISTS: return groupsPage("Artistes", Library.artists(getContext()), true);
             case T_GENRES: {
@@ -517,6 +581,8 @@ final class LibraryPanel extends LinearLayout {
             r.right = t.durationMs > 0 ? Track.clock(t.durationMs) : "";
             if (showAlbum) r.cover = coverKey(t);
             else r.number = String.valueOf(t.number > 0 ? t.number : i + 1);
+            Track now = player.current();
+            r.current = now != null && now.key().equals(t.key());
             r.click = () -> { player.playList(tracks, idx, false); host.close(); };
             r.longClick = () -> trackMenu(t);
             p.rows.add(r);
@@ -529,12 +595,299 @@ final class LibraryPanel extends LinearLayout {
         return b != null ? b : covers.get(key + "@400");
     }
 
-    private void trackMenu(Track t) {
-        new Sheet(getContext())
+    private void trackMenu(Track t) { trackMenu(t, null); }
+
+    /** Menu d'un morceau ; remove : « Retirer de la liste » quand on est dans une liste modifiable. */
+    void trackMenu(Track t, Runnable remove) {
+        Sheet sh = new Sheet(getContext())
                 .title(t.title, t.subtitle()).art(cachedArt(coverKey(t)))
                 .add(R.drawable.ic_play, "Lire maintenant", () -> { player.playNow(t); host.close(); })
                 .add(R.drawable.ic_play_next, "Lire ensuite", () -> { player.playNext(t); host.toast("Lu juste après le morceau en cours"); })
                 .add(R.drawable.ic_queue_add, "Ajouter à la file", () -> { player.enqueue(t); host.toast("Ajouté à la file"); })
+                .add(R.drawable.ic_playlist, "Ajouter à une liste…", () -> addToPlaylist(java.util.Collections.singletonList(t)))
+                .add(R.drawable.ic_dj, "Lancer un DJ à partir de ce morceau", () -> djMenu(t));
+        if (t.album != null && !t.album.isEmpty()) sh.add(R.drawable.ic_album, "Aller à l'album", t.album, () -> openAlbum(t));
+        if (t.artist != null && !t.artist.isEmpty()) sh.add(R.drawable.ic_person, "Aller à l'artiste", t.artist, () -> openArtist(t.artist));
+        if (remove != null) sh.add(R.drawable.ic_remove, "Retirer de la liste", remove);
+        sh.show();
+    }
+
+    /** Choix du DJ ; seed nul : au hasard dans la bibliothèque. */
+    void djMenu(Track seed) {
+        Sheet sh = new Sheet(getContext()).title("Lancer un DJ", seed != null ? "À partir de « " + seed.title + " »"
+                : "Il choisit les morceaux et prolonge la file tout seul");
+        for (int i = 0; i < DJ.NAMES.length; i++) {
+            final int m = i;
+            sh.add(DJ.ICONS[i], DJ.NAMES[i], DJ.DESCS[i], () -> startDj(m, seed));
+        }
+        sh.show();
+    }
+
+    private void startDj(int mode, Track seed) {
+        player.startDj(mode, seed);
+        if (player.dj == mode) { host.toast("DJ « " + DJ.NAMES[mode] + " » aux platines"); host.close(); }
+    }
+
+    private void askName(String title, String initial, java.util.function.Consumer<String> done) {
+        EditText e = new EditText(getContext());
+        e.setSingleLine(true);
+        e.setText(initial);
+        e.setSelectAllOnFocus(true);
+        FrameLayout box = new FrameLayout(getContext());
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(e);
+        AlertDialog dlg = new AlertDialog.Builder(getContext())
+                .setTitle(title)
+                .setView(box)
+                .setPositiveButton("OK", (dl, w) -> {
+                    String n = e.getText().toString().trim();
+                    if (!n.isEmpty()) done.accept(n);
+                })
+                .setNegativeButton("Annuler", null)
+                .create();
+        if (dlg.getWindow() != null) dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        dlg.show();
+        e.requestFocus();
+    }
+
+    /** Ajoute des morceaux à une liste de Spin (ou en crée une). */
+    private void addToPlaylist(List<Track> tracks) {
+        Context c = getContext();
+        Sheet sh = new Sheet(c).title("Ajouter à une liste", Library.count(tracks.size()));
+        sh.add(R.drawable.ic_add, "Nouvelle liste…", () -> askName("Nouvelle liste", "", n -> {
+            Playlists.Pl pl = Playlists.create(c, n);
+            Playlists.add(c, pl, tracks);
+            host.toast("Ajouté à « " + n + " »");
+            if (tab == T_PLAYLISTS) refresh();
+        }));
+        for (Playlists.Pl pl : Playlists.local(c))
+            sh.add(R.drawable.ic_playlist, pl.name, Library.count(pl.tracks.size()), () -> {
+                Playlists.add(c, pl, tracks);
+                host.toast("Ajouté à « " + pl.name + " »");
+                if (tab == T_PLAYLISTS) refresh();
+            });
+        sh.show();
+    }
+
+    // ---------- accueil ----------
+    private Row card(Library.Group g) {
+        Row r = new Row();
+        r.title = g.name;
+        r.sub = g.artist != null ? g.artist : "";
+        r.cover = coverKey(g.tracks.get(0));
+        r.click = () -> push(trackPage(g.name, g.tracks, false, null));
+        r.longClick = () -> groupMenu(g.name, g.tracks);
+        return r;
+    }
+
+    private Row carousel(List<Row> items, int style) {
+        Row r = new Row();
+        r.carousel = items;
+        r.carouselStyle = style;
+        r.title = "";
+        return r;
+    }
+
+    private static final int[] DJ_TINTS = {0xFF7CF2C2, 0xFF7FB2FF, 0xFFFFB45C, 0xFFC79BFF, 0xFFFF7A90};
+
+    private Page homePage() {
+        Context c = getContext();
+        Page p = new Page();
+        p.title = "Accueil";
+        emptyLibrary(p);
+        List<Library.Group> albums = Library.albums(c);
+        if (albums.isEmpty()) return p;
+        java.util.Map<String, Library.Group> byKey = new java.util.HashMap<>();
+        for (Library.Group g : albums) byKey.put(g.key, g);
+
+        // les DJ
+        p.rows.add(section("Les DJ de Spin"));
+        List<Row> djs = new ArrayList<>();
+        Track now = player.current();
+        for (int i = 0; i < DJ.NAMES.length; i++) {
+            final int m = i;
+            Row r = new Row();
+            r.title = DJ.NAMES[i];
+            r.sub = DJ.DESCS[i];
+            r.icon = DJ.ICONS[i];
+            r.tint = DJ_TINTS[i];
+            r.carouselStyle = 1;
+            r.current = player.dj == i;
+            // la lignée et la plongée partent du morceau en cours, s'il y en a un
+            r.click = () -> startDj(m, (m == DJ.LIGNEE || m == DJ.PLONGEE) ? player.current() : null);
+            djs.add(r);
+        }
+        p.rows.add(carousel(djs, 1));
+
+        // récemment écoutés
+        List<Row> recent = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Track t : History.recent(c, 300)) {
+            Library.Group g = byKey.get(t.albumKey());
+            if (g != null && seen.add(g.key)) recent.add(card(g));
+            if (recent.size() >= 14) break;
+        }
+        if (!recent.isEmpty()) { p.rows.add(section("Récemment écoutés")); p.rows.add(carousel(recent, 0)); }
+
+        // ajoutés récemment
+        List<Library.Group> byDate = new ArrayList<>();
+        final java.util.Map<Library.Group, Long> added = new java.util.HashMap<>();
+        for (Library.Group g : albums) {
+            long m = 0;
+            for (Track t : g.tracks) m = Math.max(m, t.added);
+            if (m > 0) { added.put(g, m); byDate.add(g); }
+        }
+        java.util.Collections.sort(byDate, (a, b) -> Long.compare(added.get(b), added.get(a)));
+        if (!byDate.isEmpty()) {
+            List<Row> nw = new ArrayList<>();
+            for (int i = 0; i < Math.min(14, byDate.size()); i++) nw.add(card(byDate.get(i)));
+            p.rows.add(section("Ajoutés récemment"));
+            p.rows.add(carousel(nw, 0));
+        }
+
+        // listes
+        List<Playlists.Pl> pls = Playlists.local(c);
+        if (!pls.isEmpty()) {
+            List<Row> lr = new ArrayList<>();
+            for (Playlists.Pl pl : pls) lr.add(playlistRow(pl));
+            p.rows.add(section("Vos listes"));
+            p.rows.add(carousel(lr, 0));
+        }
+
+        // au hasard
+        List<Library.Group> shuffled = new ArrayList<>(albums);
+        java.util.Collections.shuffle(shuffled);
+        List<Row> rnd = new ArrayList<>();
+        for (int i = 0; i < Math.min(14, shuffled.size()); i++) rnd.add(card(shuffled.get(i)));
+        p.rows.add(section("À redécouvrir"));
+        p.rows.add(carousel(rnd, 0));
+        return p;
+    }
+
+    // ---------- listes de lecture ----------
+    private static boolean remoteAsked;
+
+    private Row playlistRow(Playlists.Pl pl) {
+        Row r = new Row();
+        r.title = pl.name;
+        int n = pl.editable() ? pl.tracks.size() : pl.count;
+        String src = pl.kind == Playlists.JELLYFIN ? "Jellyfin" : pl.kind == Playlists.PLEX ? "Plex" : null;
+        r.sub = (n >= 0 ? Library.count(n) : "") + (src != null ? (n >= 0 ? " · " : "") + src : "");
+        r.icon = R.drawable.ic_playlist;
+        if (pl.editable() && !pl.tracks.isEmpty()) r.cover = coverKey(pl.tracks.get(0));
+        r.iconTile = r.cover == null;
+        r.click = () -> openPlaylist(pl);
+        if (pl.editable()) r.longClick = () -> playlistMenu(pl);
+        return r;
+    }
+
+    private Page playlistsPage() {
+        Context c = getContext();
+        Page p = new Page();
+        p.title = "Listes";
+        p.viewKey = "playlists";
+        p.viewDefault = V_LIST;
+        p.rows.add(action(R.drawable.ic_add, "Nouvelle liste", "Ajoutez-y des morceaux depuis leur menu ⋮", () ->
+                askName("Nouvelle liste", "", n -> { Playlists.create(c, n); refresh(); })));
+        List<Playlists.Pl> loc = Playlists.local(c);
+        if (!loc.isEmpty()) {
+            p.rows.add(section("Sur le téléphone"));
+            for (Playlists.Pl pl : loc) p.rows.add(playlistRow(pl));
+        }
+        boolean servers = Jellyfin.connected(c) || Plex.connected(c);
+        if (servers && !remoteAsked) {
+            remoteAsked = true;
+            Playlists.refreshRemote(c, () -> { if (tab == T_PLAYLISTS && stack.size() == 1) refresh(); });
+        }
+        List<Playlists.Pl> rem = Playlists.remote();
+        for (int kind : new int[]{Playlists.JELLYFIN, Playlists.PLEX}) {
+            List<Row> rows = new ArrayList<>();
+            for (Playlists.Pl pl : rem) if (pl.kind == kind) rows.add(playlistRow(pl));
+            if (rows.isEmpty()) continue;
+            p.rows.add(section(kind == Playlists.JELLYFIN ? "Jellyfin" : "Plex"));
+            p.rows.addAll(rows);
+        }
+        if (servers && Playlists.loadingRemote) p.rows.add(action(R.drawable.ic_refresh, "Lecture des listes des serveurs…", null, null));
+        if (servers && Playlists.remoteError != null) {
+            Row r = action(R.drawable.ic_warning, "Listes des serveurs indisponibles", Playlists.remoteError, () ->
+                    Playlists.refreshRemote(c, this::refresh));
+            r.warn = true;
+            p.rows.add(r);
+        }
+        if (servers && !Playlists.loadingRemote)
+            p.rows.add(action(R.drawable.ic_refresh, "Relire les listes des serveurs", null, () -> {
+                Playlists.refreshRemote(c, this::refresh);
+                refresh();
+            }));
+        return p;
+    }
+
+    private void openPlaylist(Playlists.Pl pl) {
+        if (pl.editable()) { push(playlistPage(pl, pl.tracks)); return; }
+        host.toast("Ouverture de « " + pl.name + " »…");
+        Context c = getContext();
+        new Thread(() -> {
+            List<Track> t = null;
+            String err = null;
+            try { t = Playlists.items(c, pl); } catch (Exception e) { err = e.getMessage(); }
+            final List<Track> ft = t;
+            final String fe = err;
+            h.post(() -> {
+                if (ft == null) host.toast("Liste illisible : " + fe);
+                else push(playlistPage(pl, ft));
+            });
+        }, "spin-pl").start();
+    }
+
+    private Page playlistPage(Playlists.Pl pl, List<Track> tracks) {
+        Page p = trackPage(pl.name, new ArrayList<>(tracks), true,
+                pl.editable() ? "Liste vide.\nAjoutez des morceaux depuis leur menu ⋮ (« Ajouter à une liste… »)." : "Liste vide.");
+        p.emptyIcon = R.drawable.ic_playlist;
+        if (!tracks.isEmpty()) p.header.cover = coverKey(tracks.get(0));
+        p.header.title = pl.name;
+        if (pl.editable()) {
+            Runnable fill = () -> {
+                List<Track> cur = new ArrayList<>(pl.tracks);
+                fillTracks(p, cur, true);
+                p.header.title = pl.name;
+                p.title = pl.name;
+                if (!cur.isEmpty()) p.header.cover = coverKey(cur.get(0));
+                for (int i = 0; i < p.rows.size(); i++) {
+                    final int idx = i;
+                    Track t = cur.get(i);
+                    p.rows.get(i).longClick = () -> trackMenu(t, () -> {
+                        if (idx < pl.tracks.size()) pl.tracks.remove(idx);
+                        Playlists.save(getContext());
+                        p.reload.run();
+                        render();
+                    });
+                }
+                p.rows.add(0, action(R.drawable.ic_edit, "Modifier la liste", "Renommer ou supprimer", () -> playlistMenu(pl)));
+            };
+            p.reload = fill;
+            fill.run();
+        }
+        return p;
+    }
+
+    private void playlistMenu(Playlists.Pl pl) {
+        Context c = getContext();
+        new Sheet(c).title(pl.name, Library.count(pl.tracks.size()))
+                .add(R.drawable.ic_play, "Lire", () -> { if (!pl.tracks.isEmpty()) { player.playList(new ArrayList<>(pl.tracks), 0, false); host.close(); } })
+                .add(R.drawable.ic_shuffle, "Lire en aléatoire", () -> { if (!pl.tracks.isEmpty()) { player.playList(new ArrayList<>(pl.tracks), -1, true); host.close(); } })
+                .add(R.drawable.ic_edit, "Renommer", () -> askName("Renommer la liste", pl.name, n -> {
+                    pl.name = n;
+                    Playlists.save(c);
+                    if (stack.size() > 1 && top().reload != null) { top().reload.run(); render(); } else refresh();
+                }))
+                .add(R.drawable.ic_remove, "Supprimer la liste", () -> new AlertDialog.Builder(c)
+                        .setTitle("Supprimer « " + pl.name + " » ?")
+                        .setMessage("Les morceaux restent dans la bibliothèque.")
+                        .setPositiveButton("Supprimer", (dl, w) -> {
+                            Playlists.delete(c, pl);
+                            if (stack.size() > 1) back(); else refresh();
+                        })
+                        .setNegativeButton("Annuler", null).show())
                 .show();
     }
 
@@ -549,6 +902,7 @@ final class LibraryPanel extends LinearLayout {
         Page p = new Page();
         p.title = title;
         p.grid = true;
+        p.viewKey = "albums";
         emptyLibrary(p);
         if (tracks != null && !tracks.isEmpty()) {
             Header hd = new Header();
@@ -570,28 +924,79 @@ final class LibraryPanel extends LinearLayout {
         return p;
     }
 
+    private Page groupAlbums(Library.Group g) {
+        List<Track> sorted = new ArrayList<>();
+        List<Library.Group> albums = Library.albums(g.tracks);
+        for (Library.Group a : albums) sorted.addAll(a.tracks);
+        return albumsPage(g.name, albums, sorted);
+    }
+
+    /** L'album du morceau : même clé, sinon l'album qui contient ce morceau, sinon même nom et même artiste. */
+    private Library.Group findAlbum(Track t) {
+        List<Library.Group> all = Library.albums(getContext());
+        String k = t.albumKey();
+        for (Library.Group g : all) if (k.equals(g.key)) return g;
+        String tk = t.key();
+        for (Library.Group g : all) for (Track x : g.tracks) if (tk.equals(x.key())) return g;
+        String al = fold(t.album), ar = fold(t.artist);
+        if (al.isEmpty()) return null;
+        Library.Group loose = null;
+        for (Library.Group g : all)
+            if (fold(g.name).equals(al)) {
+                if (fold(g.artist).equals(ar) || fold(g.tracks.get(0).artist).equals(ar)) return g;
+                if (loose == null) loose = g;
+            }
+        return loose;
+    }
+
+    /** Ouvre la page de l'album du morceau (depuis le lecteur ou un menu). */
+    boolean openAlbum(Track t) {
+        if (t == null) return false;
+        Library.Group g = findAlbum(t);
+        if (g != null) {
+            {
+                if (tab != T_ALBUMS) showTab(T_ALBUMS);
+                else while (stack.size() > 1) stack.remove(stack.size() - 1);
+                push(trackPage(g.name, g.tracks, false, null));
+                return true;
+            }
+        }
+        host.toast("Cet album n'est pas dans la bibliothèque");
+        return false;
+    }
+
+    /** Ouvre la page de l'artiste. */
+    boolean openArtist(String name) {
+        if (name == null || name.isEmpty()) return false;
+        for (Library.Group g : Library.artists(getContext()))
+            if (g.name.equalsIgnoreCase(name)) {
+                if (tab != T_ARTISTS) showTab(T_ARTISTS);
+                else while (stack.size() > 1) stack.remove(stack.size() - 1);
+                push(groupAlbums(g));
+                return true;
+            }
+        host.toast("Cet artiste n'est pas dans la bibliothèque");
+        return false;
+    }
+
     /** Liste d'artistes ou de genres ; chacun ouvre la grille de ses albums. */
     private Page groupsPage(String title, List<Library.Group> groups, boolean artists) {
         Page p = new Page();
         p.title = title;
+        p.viewKey = artists ? "artists" : "genres";
+        p.viewDefault = V_LIST;
         emptyLibrary(p);
         for (Library.Group g : groups) {
             Row r = new Row();
             r.title = g.name;
             r.sub = g.sub;
-            if (artists) {
-                r.cover = coverKey(g.tracks.get(0));
-                r.round = true;
-            } else {
-                r.action = true;
+            r.cover = coverKey(g.tracks.get(0));
+            if (artists) r.round = true;
+            else {
+                r.iconTile = true;
                 r.icon = R.drawable.ic_tag;
             }
-            r.click = () -> {
-                List<Track> sorted = new ArrayList<>();
-                List<Library.Group> albums = Library.albums(g.tracks);
-                for (Library.Group a : albums) sorted.addAll(a.tracks);
-                push(albumsPage(g.name, albums, sorted));
-            };
+            r.click = () -> push(groupAlbums(g));
             r.longClick = () -> groupMenu(g.name, g.tracks);
             p.rows.add(r);
         }
@@ -607,6 +1012,7 @@ final class LibraryPanel extends LinearLayout {
                     for (Track t : tracks) player.enqueue(t);
                     host.toast(tracks.size() > 1 ? tracks.size() + " morceaux ajoutés à la file" : "Ajouté à la file");
                 })
+                .add(R.drawable.ic_playlist, "Ajouter à une liste…", () -> addToPlaylist(tracks))
                 .show();
     }
 
@@ -679,6 +1085,20 @@ final class LibraryPanel extends LinearLayout {
         p.emptyIcon = R.drawable.ic_queue;
         List<Track> q = player.queue();
         int cur = player.index();
+        if (player.dj >= 0) {
+            Row dj = action(R.drawable.ic_dj, "DJ « " + DJ.NAMES[player.dj] + " »", "La file s'allonge toute seule · touchez pour arrêter", () -> {
+                player.stopDj();
+                host.toast("DJ arrêté : la file s'arrêtera après le dernier morceau");
+            });
+            dj.tint = Style.accent;
+            p.rows.add(dj);
+        }
+        if (!q.isEmpty()) p.rows.add(action(R.drawable.ic_playlist, "Enregistrer comme liste", null, () ->
+                askName("Nouvelle liste", "File du " + new java.text.SimpleDateFormat("d MMMM", Locale.FRANCE).format(new java.util.Date()), n -> {
+                    Playlists.Pl pl = Playlists.create(getContext(), n);
+                    Playlists.add(getContext(), pl, player.queue());
+                    host.toast("Liste « " + n + " » créée");
+                })));
         if (!q.isEmpty()) p.rows.add(action(R.drawable.ic_close, "Vider la file", Library.count(q.size()), () ->
                 new AlertDialog.Builder(getContext()).setTitle("Vider la file d'attente ?")
                         .setPositiveButton("Vider", (dl, w) -> player.clearQueue())
@@ -1096,10 +1516,12 @@ final class LibraryPanel extends LinearLayout {
         @Override public int getCount() { return shown.size(); }
         @Override public Object getItem(int i) { return shown.get(i); }
         @Override public long getItemId(int i) { return i; }
-        @Override public int getViewTypeCount() { return 3; }
+        @Override public int getViewTypeCount() { return 5; }
         @Override public int getItemViewType(int i) {
             Object o = shown.get(i);
-            return o instanceof Header ? 0 : o instanceof Row[] ? 2 : 1;
+            if (o instanceof Header) return 0;
+            if (o instanceof Row[]) return ((Row[]) o).length == 3 ? 3 : 2;
+            return ((Row) o).carousel != null ? 4 : 1;
         }
         @Override public boolean isEnabled(int i) { return false; }
 
@@ -1108,6 +1530,7 @@ final class LibraryPanel extends LinearLayout {
             Object o = shown.get(i);
             if (o instanceof Header) return headerView((Header) o);
             if (o instanceof Row[]) return gridView((Row[]) o, v, parent.getWidth());
+            if (((Row) o).carousel != null) return carouselView((Row) o);
             return rowView((Row) o, v);
         }
     }
@@ -1197,12 +1620,13 @@ final class LibraryPanel extends LinearLayout {
         if (r.number != null) {
             hd.art.setVisibility(GONE);
             ((LayoutParams) hd.num.getLayoutParams()).rightMargin = dp(10);
-        } else if (r.action && r.icon != 0) {
+        } else if ((r.action || r.iconTile) && r.icon != 0) {
             hd.art.setVisibility(VISIBLE);
             al.width = al.height = dp(44);
             hd.art.setBackground(Style.round(r.warn ? 0x33FFB45C : Style.SURFACE2, dp(12)));
+            if (r.tint != 0) hd.art.setBackground(Style.round(Style.alpha(r.tint, 0x40), dp(12)));
             Drawable ic = getContext().getDrawable(r.icon).mutate();
-            ic.setTint(r.warn ? 0xFFFFB45C : Style.TEXT);
+            ic.setTint(r.warn ? 0xFFFFB45C : r.tint != 0 ? r.tint : Style.TEXT);
             hd.art.setTag(null);
             hd.art.setImageDrawable(ic);
             hd.art.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -1237,10 +1661,12 @@ final class LibraryPanel extends LinearLayout {
 
     private View gridView(Row[] pair, View v, int parentW) {
         LinearLayout line;
+        int cols = pair.length;
+        boolean small = cols > 2;
         if (v == null) {
             line = new LinearLayout(getContext());
-            line.setPadding(dp(10), 0, dp(10), dp(6));
-            for (int k = 0; k < 2; k++) {
+            line.setPadding(dp(10), 0, dp(10), dp(small ? 2 : 6));
+            for (int k = 0; k < cols; k++) {
                 LinearLayout cell = new LinearLayout(getContext());
                 cell.setOrientation(VERTICAL);
                 cell.setPadding(dp(6), dp(6), dp(6), dp(8));
@@ -1248,16 +1674,16 @@ final class LibraryPanel extends LinearLayout {
                 iv.setElevation(dp(2));
                 cell.addView(iv, new LayoutParams(-1, 0));
                 TextView t = new TextView(getContext());
-                t.setTextSize(15);
+                t.setTextSize(small ? 13 : 15);
                 t.setTypeface(Style.medium());
                 t.setTextColor(Style.TEXT);
                 t.setSingleLine(true);
                 t.setEllipsize(TextUtils.TruncateAt.END);
                 LayoutParams tl = new LayoutParams(-1, -2);
-                tl.topMargin = dp(10);
+                tl.topMargin = dp(small ? 6 : 10);
                 cell.addView(t, tl);
                 TextView s = new TextView(getContext());
-                s.setTextSize(13);
+                s.setTextSize(small ? 11 : 13);
                 s.setTextColor(Style.TEXT2);
                 s.setSingleLine(true);
                 s.setEllipsize(TextUtils.TruncateAt.END);
@@ -1265,8 +1691,8 @@ final class LibraryPanel extends LinearLayout {
                 line.addView(cell, new LayoutParams(0, -2, 1));
             }
         } else line = (LinearLayout) v;
-        int cellW = Math.max(dp(100), (parentW - dp(20)) / 2 - dp(12));
-        for (int k = 0; k < 2; k++) {
+        int cellW = Math.max(dp(small ? 70 : 100), (parentW - dp(20)) / cols - dp(12));
+        for (int k = 0; k < cols; k++) {
             LinearLayout cell = (LinearLayout) line.getChildAt(k);
             Row r = pair[k];
             if (r == null) { cell.setVisibility(INVISIBLE); cell.setOnClickListener(null); continue; }
@@ -1275,15 +1701,103 @@ final class LibraryPanel extends LinearLayout {
             LayoutParams il = (LayoutParams) iv.getLayoutParams();
             il.height = cellW;
             iv.setLayoutParams(il);
-            showArt(iv, r.cover, 400, R.drawable.ic_album);
-            ((TextView) cell.getChildAt(1)).setText(r.title);
+            final boolean round = r.round;
+            final float rad = dp(small ? 10 : 12);
+            iv.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View view, Outline o) {
+                    o.setRoundRect(0, 0, view.getWidth(), view.getHeight(), round ? view.getWidth() / 2f : rad);
+                }
+            });
+            iv.setBackground(Style.round(Style.SURFACE2, round ? cellW / 2f : rad));
+            showArt(iv, r.cover, small ? 240 : 400, r.round ? R.drawable.ic_person : r.icon != 0 ? r.icon : R.drawable.ic_album);
+            TextView tt = (TextView) cell.getChildAt(1);
+            tt.setText(r.title);
+            tt.setGravity(round ? Gravity.CENTER_HORIZONTAL : Gravity.START);
+            tt.setTextColor(r.current ? Style.accent : Style.TEXT);
             TextView s = (TextView) cell.getChildAt(2);
             s.setText(r.sub == null ? "" : r.sub);
+            s.setGravity(round ? Gravity.CENTER_HORIZONTAL : Gravity.START);
             cell.setBackground(Style.ripple(null, dp(16)));
             cell.setOnClickListener(x -> { hideKeyboard(); if (r.click != null) r.click.run(); });
             cell.setOnLongClickListener(r.longClick != null ? x -> { r.longClick.run(); return true; } : null);
         }
         return line;
+    }
+
+    private View carouselView(Row row) {
+        HorizontalScrollView hs = new HorizontalScrollView(getContext());
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setClipToPadding(false);
+        hs.setPadding(dp(14), dp(4), dp(14), dp(8));
+        LinearLayout line = new LinearLayout(getContext());
+        boolean dj = row.carouselStyle == 1;
+        for (Row r : row.carousel) {
+            LinearLayout cell = new LinearLayout(getContext());
+            cell.setOrientation(VERTICAL);
+            if (dj) {
+                cell.setPadding(dp(16), dp(14), dp(16), dp(14));
+                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                        new int[]{Style.alpha(r.tint, r.current ? 0x70 : 0x46), Style.alpha(r.tint, 0x12)});
+                bg.setCornerRadius(dp(18));
+                if (r.current) bg.setStroke(dp(2), r.tint);
+                cell.setBackground(Style.ripple(bg, dp(18)));
+                ImageView ic = new ImageView(getContext());
+                Drawable dr = getContext().getDrawable(r.icon).mutate();
+                dr.setTint(r.tint);
+                ic.setImageDrawable(dr);
+                cell.addView(ic, new LayoutParams(dp(28), dp(28)));
+                TextView t = new TextView(getContext());
+                t.setText(r.title);
+                t.setTextSize(16);
+                t.setTypeface(Style.bold());
+                t.setTextColor(Style.TEXT);
+                LayoutParams tl = new LayoutParams(-1, -2);
+                tl.topMargin = dp(18);
+                cell.addView(t, tl);
+                TextView sb = new TextView(getContext());
+                sb.setText(r.current ? "En cours" : r.sub);
+                sb.setTextSize(12);
+                sb.setMaxLines(2);
+                sb.setEllipsize(TextUtils.TruncateAt.END);
+                sb.setTextColor(r.current ? r.tint : Style.TEXT2);
+                cell.addView(sb);
+                LayoutParams cl = new LayoutParams(dp(168), dp(150));
+                cl.rightMargin = dp(10);
+                line.addView(cell, cl);
+            } else {
+                cell.setPadding(dp(4), dp(4), dp(4), dp(4));
+                cell.setBackground(Style.ripple(null, dp(14)));
+                ImageView iv = art(dp(12), false);
+                iv.setBackground(Style.round(Style.SURFACE2, dp(12)));
+                cell.addView(iv, new LayoutParams(dp(140), dp(140)));
+                showArt(iv, r.cover, 400, r.icon != 0 ? r.icon : R.drawable.ic_album);
+                TextView t = new TextView(getContext());
+                t.setText(r.title);
+                t.setTextSize(14);
+                t.setTypeface(Style.medium());
+                t.setTextColor(Style.TEXT);
+                t.setSingleLine(true);
+                t.setEllipsize(TextUtils.TruncateAt.END);
+                LayoutParams tl = new LayoutParams(dp(140), -2);
+                tl.topMargin = dp(8);
+                cell.addView(t, tl);
+                TextView sb = new TextView(getContext());
+                sb.setText(r.sub == null ? "" : r.sub);
+                sb.setTextSize(12);
+                sb.setTextColor(Style.TEXT2);
+                sb.setSingleLine(true);
+                sb.setEllipsize(TextUtils.TruncateAt.END);
+                cell.addView(sb, new LayoutParams(dp(140), -2));
+                LayoutParams cl = new LayoutParams(-2, -2);
+                cl.rightMargin = dp(6);
+                line.addView(cell, cl);
+            }
+            cell.setOnClickListener(x -> { if (r.click != null) r.click.run(); });
+            if (r.longClick != null) cell.setOnLongClickListener(x -> { r.longClick.run(); return true; });
+        }
+        hs.addView(line);
+        return hs;
     }
 
     private View headerView(Header hd) {

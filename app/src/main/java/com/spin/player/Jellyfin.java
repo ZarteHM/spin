@@ -193,7 +193,7 @@ final class Jellyfin {
         try {
             for (int start = 0; ; start += page) {
                 JSONObject r = get(c, "/Users/" + uid(c) + "/Items?IncludeItemTypes=Audio&Recursive=true"
-                        + "&SortBy=Album,ParentIndexNumber,IndexNumber&Fields=Genres,AlbumArtist&StartIndex=" + start + "&Limit=" + page);
+                        + "&SortBy=Album,ParentIndexNumber,IndexNumber&Fields=Genres,AlbumArtist,DateCreated&StartIndex=" + start + "&Limit=" + page);
                 JSONArray a = r.getJSONArray("Items");
                 for (int i = 0; i < a.length(); i++) {
                     JSONObject o = a.getJSONObject(i);
@@ -213,6 +213,33 @@ final class Jellyfin {
         return out;
     }
 
+    /** Listes de lecture du serveur : {id, nom, nombre}. */
+    static List<String[]> playlists(Context c) throws IOException {
+        List<String[]> out = new java.util.ArrayList<>();
+        try {
+            JSONArray it = get(c, "/Users/" + uid(c) + "/Items?IncludeItemTypes=Playlist&Recursive=true&SortBy=SortName&Fields=ChildCount")
+                    .optJSONArray("Items");
+            if (it != null) for (int i = 0; i < it.length(); i++) {
+                JSONObject o = it.getJSONObject(i);
+                if (!"Audio".equalsIgnoreCase(o.optString("MediaType", "Audio"))) continue;
+                out.add(new String[]{o.getString("Id"), o.optString("Name", "?"), String.valueOf(o.optInt("ChildCount", -1))});
+            }
+        } catch (JSONException e) { throw new IOException(e.getMessage()); }
+        return out;
+    }
+
+    static List<Track> playlistItems(Context c, String id) throws IOException {
+        List<Track> out = new java.util.ArrayList<>();
+        try {
+            JSONArray it = get(c, "/Playlists/" + id + "/Items?UserId=" + uid(c) + "&Fields=Genres,AlbumArtist,DateCreated").optJSONArray("Items");
+            if (it != null) for (int i = 0; i < it.length(); i++) {
+                JSONObject o = it.getJSONObject(i);
+                if ("Audio".equals(o.optString("Type"))) out.add(parse(o));
+            }
+        } catch (JSONException e) { throw new IOException(e.getMessage()); }
+        return out;
+    }
+
     private static Track parse(JSONObject o) throws JSONException {
         Track t = new Track(Track.JELLYFIN, o.getString("Id"));
         t.title = o.optString("Name", "?");
@@ -222,6 +249,14 @@ final class Jellyfin {
         t.durationMs = o.optLong("RunTimeTicks", 0) / 10_000;
         t.number = o.optInt("IndexNumber", 0);
         t.albumRef = o.optString("AlbumId", null);
+        String dc = o.optString("DateCreated", "");
+        if (dc.length() >= 19) {
+            try {
+                java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.ROOT);
+                f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+                t.added = f.parse(dc.substring(0, 19)).getTime();
+            } catch (Exception ignored) {}
+        }
         return t;
     }
 

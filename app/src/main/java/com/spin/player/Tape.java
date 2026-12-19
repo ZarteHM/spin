@@ -28,6 +28,10 @@ final class Tape {
     volatile int expected;
     volatile boolean done = false;
     volatile String error;
+    /** Qualité du fichier source (avant conversion pour la sortie) : codec, fréquence, bits, débit, canaux. */
+    volatile String codec;
+    volatile int srcRate, srcBits, srcKbps, srcChannels;
+    volatile boolean lossless;
     /** Crêtes (0..1) pour la forme d'onde de tout le morceau, remplies au fil du décodage. */
     final float[] peaks = new float[PEAKS];
 

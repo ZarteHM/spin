@@ -22,9 +22,18 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 
 ## Le lecteur
 
-- **Le disque** tourne avec le morceau, la pochette de l'album en étiquette. Faites-le tourner au doigt
+- **Le vinyle** tourne avec le morceau, la pochette de l'album en étiquette. Faites-le tourner au doigt
   pour avancer ou reculer, avec de l'élan : lancé, il continue puis ralentit. Toucher le disque : lecture / pause.
-- **Le cadran** autour du disque montre l'avancement du morceau.
+  Rendu entièrement dessiné par l'app (aucune image tierce) : sillons, plages entre les morceaux, reflets fixes
+  qui ne tournent pas avec le disque.
+- **Matière du vinyle** (menu ⋮ › Vinyle) : Noir, Couleur de l'album, Translucide, Marbré (motif propre à chaque
+  album) ou Picture disc (la pochette imprimée sur tout le disque).
+- **Le bras** se pose sur le sillon qui correspond à l'avancement du morceau, se lève en pause et se range
+  quand rien n'est chargé.
+- **Titre et artiste cliquables** : le titre (ou le nom de l'album en haut) ouvre la page de l'album,
+  l'artiste ouvre sa page.
+- **Qualité du fichier** sous l'artiste : codec, bits ou débit, fréquence (« FLAC · 24 bits · 96 kHz »,
+  « MP3 · 320 kbit/s · 44,1 kHz »), avec une pastille HI-RES au-delà de 16 bits / 48 kHz en sans perte.
 - **L'onde** du morceau entier, sous le titre : touchez ou glissez dessus pour vous y placer.
 - **Le fond** est la pochette, floutée et assombrie ; **la couleur d'accent** (boutons, onde, cadran) est
   tirée de la pochette, ou fixée dans le menu (Menthe, Corail, Ambre, Lilas, Azur, Rose).
@@ -38,12 +47,34 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 
 ## La bibliothèque
 
-- Onglets Albums (en grille), Artistes, Morceaux, Genres et File d'attente, avec recherche. Les fichiers du
+- Onglets Accueil, Albums, Artistes, Morceaux, Genres, Listes et File d'attente, avec recherche. Les fichiers du
   téléphone et la musique des serveurs Jellyfin et Plex y sont mélangés : un album Plex se range à côté
   d'un album local.
+- **Accueil** : les DJ, les albums récemment écoutés, ajoutés récemment, vos listes, et des albums à redécouvrir.
+- **Affichages** (bouton en haut) : grandes pochettes, petites pochettes ou liste, réglable pour les albums,
+  les artistes, les genres et les listes.
 - Artiste ou genre : la grille de ses albums, avec Lire et Aléatoire.
 - Page d'album : grande pochette, Lire, Aléatoire, morceaux numérotés.
-- Toucher un morceau lit la liste à partir de lui ; ⋮ ou appui long : lire ensuite, ajouter à la file.
+- Toucher un morceau lit la liste à partir de lui ; ⋮ ou appui long : lire ensuite, ajouter à la file ou à une
+  liste, lancer un DJ à partir de lui, aller à l'album ou à l'artiste.
+- **Listes de lecture** : créez les vôtres (elles peuvent mêler fichiers du téléphone, Jellyfin et Plex),
+  enregistrez la file d'attente comme liste, renommez, supprimez, retirez des morceaux. Les listes de vos
+  serveurs Jellyfin et Plex s'affichent aussi (en lecture seule).
+
+## Les DJ
+
+Un DJ choisit les morceaux à votre place dans toute la bibliothèque et prolonge la file tout seul, sans fin.
+Tout est calculé sur le téléphone, à partir des genres, des artistes et de votre historique d'écoute
+(gardé sur le téléphone uniquement).
+
+- **Dans la lignée** : des morceaux proches (mêmes genres, artistes voisins), qui glissent doucement.
+- **Découverte** : ce que vous écoutez peu, ou jamais.
+- **Souvenirs** : vos morceaux les plus écoutés, pas entendus depuis longtemps.
+- **Plongée** : tout un artiste, puis ceux qui lui ressemblent.
+- **Grand mélange** : n'importe quoi, sans jamais répéter un artiste.
+
+On les lance depuis l'Accueil, le menu ⋮ ou le menu d'un morceau. La pastille « DJ » du lecteur permet de
+changer de DJ ou de l'arrêter ; lire un album à la main l'arrête aussi.
 - Un mini-lecteur reste en bas : toucher pour revenir au lecteur.
 - **Sources de musique** (menu ⋮) : les dossiers du téléphone et les serveurs. Spin lit la liste de la
   musique des serveurs à la connexion, puis la remet à jour toutes les 30 minutes quand on ouvre la bibliothèque.

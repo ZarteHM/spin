@@ -60,6 +60,9 @@ final class Player implements AudioEngine.Listener {
     volatile String message;
     /** Tâche longue en cours (scan, mise à jour), affichée sur l'écran ; null sinon. */
     volatile String busy;
+    /** DJ en cours (DJ.LIGNEE…), -1 si aucun : la file s'allonge toute seule. */
+    volatile int dj = -1;
+    private Track djSeed;
 
     private Player(Context c) {
         app = c;
@@ -78,10 +81,45 @@ final class Player implements AudioEngine.Listener {
     synchronized Track current() { return index >= 0 && index < queue.size() ? queue.get(index) : null; }
     boolean playing() { return engine.mode == AudioEngine.PLAY; }
 
+    // ---------- DJ ----------
+    /** Lance un DJ : à partir de seed (null = au hasard), puis la file se prolonge toute seule. */
+    synchronized void startDj(int mode, Track seed) {
+        List<Track> first = new ArrayList<>();
+        if (seed == null) {
+            List<Track> all = Library.everything(app);
+            if (!all.isEmpty()) seed = all.get((int) (Math.random() * all.size()));
+        }
+        if (seed != null) first.add(seed);
+        first.addAll(DJ.pick(app, mode, seed, first, 5));
+        if (first.isEmpty()) { message = "La bibliothèque est vide"; return; }
+        queue.clear();
+        queue.addAll(first);
+        original = null;
+        shuffle = false;
+        djSeed = first.get(0);
+        dj = mode;
+        load(0, true, 0);
+    }
+
+    synchronized void stopDj() { dj = -1; version++; save(); }
+
+    /** Garde toujours quelques morceaux d'avance quand un DJ joue. */
+    private void djExtend() {
+        if (dj < 0 || queue.isEmpty() || queue.size() - index > 3) return;
+        List<Track> recent = new ArrayList<>(queue.subList(Math.max(0, queue.size() - 30), queue.size()));
+        Track ref = dj == DJ.PLONGEE && djSeed != null ? djSeed : queue.get(queue.size() - 1);
+        List<Track> more = DJ.pick(app, dj, ref, recent, 5);
+        if (more.isEmpty()) return;
+        queue.addAll(more);
+        // le DJ ne garde qu'un historique raisonnable derrière lui
+        while (index > 40) { queue.remove(0); index--; }
+    }
+
     // ---------- commandes ----------
     /** Remplace la file et lance la lecture à start (aléatoire : mélange tout). */
     synchronized void playList(List<Track> list, int start, boolean shuffleAll) {
         if (list.isEmpty()) return;
+        dj = -1; // un album choisi à la main arrête le DJ
         queue.clear();
         queue.addAll(list);
         original = null;
@@ -240,6 +278,8 @@ final class Player implements AudioEngine.Listener {
         if (autoplay) engine.play();
         else engine.mode = AudioEngine.IDLE;
         loadCover(t);
+        if (autoplay) History.record(app, t);
+        djExtend();
         version++;
         save();
     }
@@ -332,6 +372,8 @@ final class Player implements AudioEngine.Listener {
                 index = nxtIndex >= 0 ? nxtIndex : index;
                 nxtIndex = -1;
                 loadCover(now.track);
+                History.record(app, now.track);
+                djExtend();
                 version++;
                 save();
                 prefetch(); // si déjà décodé ; sinon afterDecode s'en chargera
@@ -415,7 +457,7 @@ final class Player implements AudioEngine.Listener {
         JSONArray a = new JSONArray();
         for (int i = 0; i < queue.size() && i < 5000; i++) a.put(queue.get(i).toJson());
         sp().edit().putString("queue", a.toString()).putInt("index", index)
-                .putLong("pos", (long) engine.pos).putBoolean("shuffle", shuffle).putInt("repeat", repeat).apply();
+                .putLong("pos", (long) engine.pos).putBoolean("shuffle", shuffle).putInt("repeat", repeat).putInt("dj", dj).apply();
     }
 
     private void restore() {
@@ -426,6 +468,7 @@ final class Player implements AudioEngine.Listener {
         } catch (Exception ignored) {}
         shuffle = p.getBoolean("shuffle", false);
         repeat = p.getInt("repeat", REPEAT_OFF);
+        dj = p.getInt("dj", -1);
         int i = p.getInt("index", -1);
         if (i >= 0 && i < queue.size()) load(i, false, p.getLong("pos", 0));
     }
