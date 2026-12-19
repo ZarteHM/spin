@@ -293,6 +293,15 @@ final class Plex {
     }
 
     // ---------- bibliothèque ----------
+    /** Note Plex : 5 étoiles pour un « j'aime », aucune note sinon. */
+    static void setLiked(Context c, String ratingKey, boolean on) throws IOException {
+        HttpURLConnection h = open(c, server(c) + "/:/rate?key=" + ratingKey + "&identifier=com.plexapp.plugins.library&rating="
+                + (on ? 10 : -1), token(c), 8000);
+        h.setRequestMethod("PUT");
+        int code = h.getResponseCode();
+        if (code >= 300) throw new IOException("le serveur a répondu " + code);
+    }
+
     private static JSONObject get(Context c, String path) throws IOException {
         for (int attempt = 0; attempt < 2; attempt++) {
             try {

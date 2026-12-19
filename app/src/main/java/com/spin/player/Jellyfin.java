@@ -119,6 +119,16 @@ final class Jellyfin {
 
     private static String uid(Context c) { return sp(c).getString("jfUid", ""); }
 
+    /** Favori Jellyfin (cœur) : ajouté ou retiré. */
+    static void setFavorite(Context c, String itemId, boolean on) throws IOException {
+        String token = sp(c).getString("jfToken", null);
+        if (token == null) return;
+        HttpURLConnection h = open(server(c) + "/Users/" + uid(c) + "/FavoriteItems/" + itemId, auth(c, token));
+        h.setRequestMethod(on ? "POST" : "DELETE");
+        int code = h.getResponseCode();
+        if (code >= 300) throw new IOException("le serveur a répondu " + code);
+    }
+
     private static String enc(String s) {
         try { return URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return s; }
     }

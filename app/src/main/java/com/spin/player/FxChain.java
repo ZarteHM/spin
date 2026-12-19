@@ -11,10 +11,12 @@ final class FxChain {
     private int counter;
     private int seed = 0x2545F491;
     private float lp1L, lp1R, lp2L, lp2R;
+    // vinyle : grésillement de poussière, gros craquements, bruit de surface
+    private float dustL, dustR, pop, popLp, surf;
 
     /** Paramètres, tous entre 0 et 1. */
     static final class Params {
-        float wow, flutter, sat, hiss, lofi;
+        float wow, flutter, sat, hiss, lofi, crackle;
         double lofiAlpha;
 
         void prepare() {
@@ -58,6 +60,21 @@ final class FxChain {
             float a = p.hiss * p.hiss * 0.045f * moving;
             L += noise() * a;
             R += noise() * a;
+        }
+        if (p.crackle > 0.001f && moving > 0) {
+            float k = p.crackle;
+            // poussière : petites impulsions très brèves, un peu différentes à gauche et à droite
+            if (Math.abs(noise()) < k * 0.0011f) dustL += noise() * (0.03f + 0.1f * k);
+            if (Math.abs(noise()) < k * 0.0011f) dustR += noise() * (0.03f + 0.1f * k);
+            // gros craquements, rares, plus sourds, au centre
+            if (Math.abs(noise()) < k * 0.000018f) pop += (noise() > 0 ? 1 : -1) * (0.18f + 0.25f * k);
+            popLp += (pop - popLp) * 0.35f;
+            // bruit de surface : souffle grave et feutré du sillon
+            surf += (noise() - surf) * 0.03f;
+            float sf = surf * k * 0.035f * moving;
+            L += (dustL + popLp) * moving + sf;
+            R += (dustR + popLp) * moving + sf;
+            dustL *= 0.55f; dustR *= 0.55f; pop *= 0.9f;
         }
         if (p.lofi > 0.001f) {
             float al = (float) p.lofiAlpha;

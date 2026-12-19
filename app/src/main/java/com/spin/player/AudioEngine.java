@@ -34,7 +34,7 @@ public class AudioEngine {
     public volatile boolean starving = false;
     public volatile float volume = 1f;
     // ---- effets de bande (0..1) et bruits de mécanique ----
-    public volatile float fxWow = 0, fxFlutter = 0, fxSat = 0, fxHiss = 0, fxLofi = 0, fxMotor = 0.05f;
+    public volatile float fxWow = 0, fxFlutter = 0, fxSat = 0, fxHiss = 0, fxLofi = 0, fxMotor = 0.05f, fxCrackle = 0;
     public volatile float meca = 0.25f;
     private volatile int clackReq = 0;
     public void clack() { clackReq++; }
@@ -103,7 +103,7 @@ public class AudioEngine {
 
     private FxChain.Params fxParams() {
         FxChain.Params fp = new FxChain.Params();
-        fp.wow = fxWow; fp.flutter = fxFlutter; fp.sat = fxSat; fp.hiss = fxHiss; fp.lofi = fxLofi;
+        fp.wow = fxWow; fp.flutter = fxFlutter; fp.sat = fxSat; fp.hiss = fxHiss; fp.lofi = fxLofi; fp.crackle = fxCrackle;
         fp.prepare();
         return fp;
     }

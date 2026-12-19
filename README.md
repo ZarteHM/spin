@@ -28,28 +28,36 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
   qui ne tournent pas avec le disque.
 - **Matière du vinyle** (menu ⋮ › Vinyle) : Noir, Couleur de l'album, Translucide, Marbré (motif propre à chaque
   album) ou Picture disc (la pochette imprimée sur tout le disque).
-- **Le bras** se pose sur le sillon qui correspond à l'avancement du morceau, se lève en pause et se range
-  quand rien n'est chargé.
+- **Le cadran** autour du disque montre l'avancement ; **le point** sur le vinyle tourne avec lui et avance
+  du bord vers l'étiquette au fil du morceau, comme une tête de lecture sur le sillon.
+- Le disque repose sur une plaque de **verre sablé**.
+- **J'aime** (le cœur à côté du titre) : le vinyle d'un titre aimé prend un reflet irisé et un petit cœur
+  imprimé près de l'étiquette. Les titres aimés ont leur liste ; sur Jellyfin et Plex, le j'aime est aussi
+  envoyé au serveur (favori, 5 étoiles).
 - **Titre et artiste cliquables** : le titre (ou le nom de l'album en haut) ouvre la page de l'album,
   l'artiste ouvre sa page.
 - **Qualité du fichier** sous l'artiste : codec, bits ou débit, fréquence (« FLAC · 24 bits · 96 kHz »,
   « MP3 · 320 kbit/s · 44,1 kHz »), avec une pastille HI-RES au-delà de 16 bits / 48 kHz en sans perte.
 - **L'onde** du morceau entier, sous le titre : touchez ou glissez dessus pour vous y placer.
-- **Le fond** est la pochette, floutée et assombrie ; **la couleur d'accent** (boutons, onde, cadran) est
-  tirée de la pochette, ou fixée dans le menu (Menthe, Corail, Ambre, Lilas, Azur, Rose).
+- **Le fond** : les trois couleurs dominantes de la pochette en nappes qui dérivent pendant la lecture et
+  respirent avec le volume. **La couleur d'accent** (boutons, onde, cadran) est la couleur principale,
+  secondaire ou tertiaire de la pochette, ou une couleur fixe (Menthe, Corail, Ambre, Lilas, Azur, Rose).
+  Les vinyles colorés et marbrés prennent aussi les couleurs de la pochette.
 - Commandes : aléatoire · précédent (ou début du morceau après 3 s) · lecture/pause · suivant · répéter la file,
   puis ce morceau.
 - **Vitesse** (pastille en bas à gauche) : toucher pour passer au cran suivant, glisser à gauche ou à droite
   pour une vitesse continue (×0,5 à ×2), appui long pour revenir à ×1.
 - **À l'envers** : lecture à rebours.
-- **Couleur de bande** : préréglages (Neuf, Studio, Cassette, Baladeur, Radio, Lo-fi, Grenier) et molettes
-  pleurage, scintillement, saturation, souffle, lo-fi, moteur (démarrage et arrêt de la bande), bruits de mécanique.
+- **Couleur du son** : préréglages vinyle (Vinyle, Vinyle usé, 78 tours : craquements, poussière, bruit du
+  sillon) et bande (Studio, Cassette, Baladeur, Radio, Lo-fi, Grenier), et molettes pleurage, scintillement,
+  saturation, souffle, lo-fi, moteur (démarrage et arrêt), craquements, bruits de mécanique. « Neuf » : son intact.
 
 ## La bibliothèque
 
 - Onglets Accueil, Albums, Artistes, Morceaux, Genres, Listes et File d'attente, avec recherche. Les fichiers du
   téléphone et la musique des serveurs Jellyfin et Plex y sont mélangés : un album Plex se range à côté
   d'un album local.
+- Le bouton maison (en haut à gauche) ou Retour ramènent à l'Accueil.
 - **Accueil** : les DJ, les albums récemment écoutés, ajoutés récemment, vos listes, et des albums à redécouvrir.
 - **Affichages** (bouton en haut) : grandes pochettes, petites pochettes ou liste, réglable pour les albums,
   les artistes, les genres et les listes.

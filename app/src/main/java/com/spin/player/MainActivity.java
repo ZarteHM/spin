@@ -56,6 +56,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             wave.invalidate();
             // le disque s'anime seul pendant la lecture, mais il faut le réveiller quand elle démarre
             if (player.playing() || engine.scrubbing) disc.invalidate();
+        if (player.playing()) backdrop.invalidate();
             String m = player.message;
             if (m != null) { player.message = null; toast(m); }
             if (player.playing() && !PlaybackService.running) PlaybackService.start(MainActivity.this);
@@ -140,7 +141,14 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         titleView.setMarqueeRepeatLimit(-1);
         titleView.setHorizontalFadingEdgeEnabled(true);
         titleView.setSelected(true);
-        info.addView(titleView);
+        // titre + cœur sur la même ligne
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
+        likeBtn = new IconButton(this, R.drawable.ic_heart_outline, 26, "J'aime");
+        likeBtn.setOnClickListener(v -> toggleLike());
+        titleRow.addView(likeBtn, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        info.addView(titleRow);
         artistView = new TextView(this);
         artistView.setTextSize(16);
         artistView.setTextColor(Style.TEXT2);
@@ -294,6 +302,31 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     }
 
     private TextView qualityView, hiResView, djView;
+    private IconButton likeBtn;
+    private int lastLikes = -1;
+    private String lastLikeKey;
+
+    private void toggleLike() {
+        Track t = player.current();
+        if (t == null) return;
+        boolean on = Likes.toggle(this, t);
+        if (on) disc.likePulse();
+        refreshLike();
+        toast(on ? "Ajouté aux titres aimés" : "Retiré des titres aimés");
+    }
+
+    private void refreshLike() {
+        Track t = player.current();
+        String k = t != null ? t.key() : null;
+        if (Likes.version == lastLikes && java.util.Objects.equals(k, lastLikeKey)) return;
+        lastLikes = Likes.version;
+        lastLikeKey = k;
+        boolean on = Likes.liked(this, t);
+        likeBtn.setIcon(on ? R.drawable.ic_heart : R.drawable.ic_heart_outline);
+        likeBtn.setColor(on ? 0xFFFF6FA8 : Style.TEXT2);
+        likeBtn.setVisibility(t != null ? View.VISIBLE : View.INVISIBLE);
+        disc.invalidate();
+    }
     private String lastQuality = "", lastDj = "";
 
     private TextView chip(int fg, int bg) {
@@ -353,10 +386,11 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
 
     private void refreshNowPlaying() {
         refreshInfoChips();
+        refreshLike();
         if (player.version == lastVersion) return;
         lastVersion = player.version;
         Track t = player.current();
-        backdrop.setImage(player.backdrop);
+        backdrop.setImage(player.backdrop, player.palette);
         disc.invalidate();
         if (t == null) {
             titleView.setText("Rien en lecture");
@@ -519,7 +553,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         repBtn.setActive(player.repeat != Player.REPEAT_OFF);
         repBtn.setIcon(player.repeat == Player.REPEAT_ONE ? R.drawable.ic_repeat_one : R.drawable.ic_repeat);
         revBtn.setActive(engine.reverse);
-        fxBtn.setActive(engine.fxWow + engine.fxFlutter + engine.fxSat + engine.fxHiss + engine.fxLofi > 0.01f);
+        fxBtn.setActive(engine.fxWow + engine.fxFlutter + engine.fxSat + engine.fxHiss + engine.fxLofi + engine.fxCrackle > 0.01f);
         boolean has = !player.queue().isEmpty();
         prevBtn.setEnabled(has);
         nextBtn.setEnabled(has);
@@ -591,17 +625,20 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         Profile(String n, float... v) { name = n; this.v = v; }
     }
 
-    /** Pleurage, scintillement, saturation, souffle, lo-fi, moteur. */
+    /** Pleurage, scintillement, saturation, souffle, lo-fi, moteur, craquements. */
     private static final Profile[] PROFILES = {
-            new Profile("Neuf", 0f, 0f, 0f, 0f, 0f, 0.05f),
-            new Profile("Studio", 0.04f, 0.05f, 0.45f, 0.08f, 0.04f, 0.3f),
-            new Profile("Cassette", 0.35f, 0.25f, 0.3f, 0.3f, 0.3f, 0.3f),
-            new Profile("Baladeur", 0.55f, 0.35f, 0.2f, 0.35f, 0.4f, 0.25f),
-            new Profile("Radio", 0.1f, 0.3f, 0.6f, 0.25f, 0.75f, 0.2f),
-            new Profile("Lo-fi", 0.45f, 0.15f, 0.25f, 0.35f, 0.6f, 0.35f),
-            new Profile("Grenier", 0.85f, 0.45f, 0.35f, 0.5f, 0.55f, 0.8f),
+            new Profile("Neuf", 0f, 0f, 0f, 0f, 0f, 0.05f, 0f),
+            new Profile("Vinyle", 0.05f, 0.03f, 0.15f, 0f, 0.08f, 0.45f, 0.3f),
+            new Profile("Vinyle usé", 0.18f, 0.08f, 0.25f, 0f, 0.3f, 0.5f, 0.65f),
+            new Profile("78 tours", 0.3f, 0.12f, 0.45f, 0.1f, 0.72f, 0.4f, 1f),
+            new Profile("Studio", 0.04f, 0.05f, 0.45f, 0.08f, 0.04f, 0.3f, 0f),
+            new Profile("Cassette", 0.35f, 0.25f, 0.3f, 0.3f, 0.3f, 0.3f, 0f),
+            new Profile("Baladeur", 0.55f, 0.35f, 0.2f, 0.35f, 0.4f, 0.25f, 0f),
+            new Profile("Radio", 0.1f, 0.3f, 0.6f, 0.25f, 0.75f, 0.2f, 0f),
+            new Profile("Lo-fi", 0.45f, 0.15f, 0.25f, 0.35f, 0.6f, 0.35f, 0.15f),
+            new Profile("Grenier", 0.85f, 0.45f, 0.35f, 0.5f, 0.55f, 0.8f, 0.4f),
     };
-    private final KnobView[] fxKnobs = new KnobView[6];
+    private final KnobView[] fxKnobs = new KnobView[7];
     private final List<TextView> chips = new ArrayList<>();
 
     private View buildFxPanel() {
@@ -625,7 +662,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         TextView t = new TextView(this);
-        t.setText("Couleur de bande");
+        t.setText("Couleur du son");
         t.setTextSize(20);
         t.setTypeface(Style.bold());
         t.setTextColor(Style.TEXT);
@@ -668,6 +705,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         fxKnobs[4] = new KnobView(this, "Lo-fi", 0, 1, 0, engine.fxLofi).format(this::pct).onChange(v -> { engine.fxLofi = v; fxChanged(); });
         fxKnobs[5] = new KnobView(this, "Moteur", 0, 1, 0.05f, engine.fxMotor)
                 .format(v -> String.format(Locale.ROOT, "%.2f s", 0.006 + v * 0.9)).onChange(v -> { engine.fxMotor = v; fxChanged(); });
+        fxKnobs[6] = new KnobView(this, "Craquem.", 0, 1, 0, engine.fxCrackle).format(this::pct).onChange(v -> { engine.fxCrackle = v; fxChanged(); });
         KnobView meca = new KnobView(this, "Méca", 0, 1, 0.25f, engine.meca).format(this::pct)
                 .onChange(v -> { engine.meca = v; player.saveSettings(); });
         LinearLayout k1 = new LinearLayout(this);
@@ -678,13 +716,14 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         k2.setWeightSum(4);
         addKnob(k2, fxKnobs[4]);
         addKnob(k2, fxKnobs[5]);
+        addKnob(k2, fxKnobs[6]);
         addKnob(k2, meca);
         LinearLayout.LayoutParams k2l = new LinearLayout.LayoutParams(-1, dp(92));
         k2l.topMargin = dp(8);
         pnl.addView(k2, k2l);
 
         TextView foot = new TextView(this);
-        foot.setText("Glissez une molette vers le haut ou le bas, double-touchez pour la remettre à zéro. Moteur : démarrage et arrêt de la bande. Méca : bruit du disque sous le doigt.");
+        foot.setText("Glissez une molette vers le haut ou le bas, double-touchez pour la remettre à zéro. Vinyle : craquements, poussière et bruit du sillon. Moteur : démarrage et arrêt de la platine. Méca : bruit du disque sous le doigt.");
         foot.setTextSize(12);
         foot.setLineSpacing(0, 1.15f);
         foot.setTextColor(Style.TEXT3);
@@ -721,7 +760,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     }
 
     private float[] currentFx() {
-        return new float[]{engine.fxWow, engine.fxFlutter, engine.fxSat, engine.fxHiss, engine.fxLofi, engine.fxMotor};
+        return new float[]{engine.fxWow, engine.fxFlutter, engine.fxSat, engine.fxHiss, engine.fxLofi, engine.fxMotor, engine.fxCrackle};
     }
 
     private void fxChanged() {
@@ -731,8 +770,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
 
     private void applyProfile(Profile pr) {
         engine.fxWow = pr.v[0]; engine.fxFlutter = pr.v[1]; engine.fxSat = pr.v[2];
-        engine.fxHiss = pr.v[3]; engine.fxLofi = pr.v[4]; engine.fxMotor = pr.v[5];
-        for (int i = 0; i < 6; i++) fxKnobs[i].setValue(pr.v[i]);
+        engine.fxHiss = pr.v[3]; engine.fxLofi = pr.v[4]; engine.fxMotor = pr.v[5]; engine.fxCrackle = pr.v[6];
+        for (int i = 0; i < 7; i++) fxKnobs[i].setValue(pr.v[i]);
         fxChanged();
     }
 
@@ -740,7 +779,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         float[] cur = currentFx();
         for (int i = 0; i < chips.size(); i++) {
             boolean on = true;
-            for (int k = 0; k < 6; k++) if (Math.abs(cur[k] - PROFILES[i].v[k]) > 0.005f) { on = false; break; }
+            for (int k = 0; k < 7; k++) if (Math.abs(cur[k] - PROFILES[i].v[k]) > 0.005f) { on = false; break; }
             TextView c = chips.get(i);
             c.setBackground(Style.ripple(on ? Style.round(Style.accent, dp(18)) : Style.round(Style.SURFACE3, dp(18)), dp(18)));
             c.setTextColor(on ? Style.onAccent(Style.accent) : Style.TEXT);
@@ -754,7 +793,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
                 .title("Spin", "Version " + appVersion())
                 .add(R.drawable.ic_library, "Bibliothèque", () -> openLibrary(-1))
                 .add(R.drawable.ic_server, "Sources de musique", sourcesSummary(), () -> openLibrary(LibraryPanel.T_SOURCES))
-                .add(R.drawable.ic_tune, "Couleur de bande", "Effets : pleurage, souffle, lo-fi…", () -> showFx(true))
+                .add(R.drawable.ic_tune, "Couleur du son", "Vinyle, cassette, radio, lo-fi…", () -> showFx(true))
                 .add(R.drawable.ic_dj, "Lancer un DJ", player.dj >= 0 ? "En cours : " + DJ.NAMES[player.dj] : "Il choisit les morceaux pour vous", () -> library.djMenu(player.current()))
                 .add(R.drawable.ic_album, "Vinyle", Style.VINYL_NAMES[Style.vinylMode(this)], this::showVinyls)
                 .add(R.drawable.ic_palette, "Couleur d'accent", Style.ACCENT_NAMES[Style.accentMode(this)], this::showAccents)
@@ -788,7 +827,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         int cur = Style.accentMode(this);
         for (int i = 0; i < Style.ACCENTS.length; i++) {
             final int which = i;
-            sh.swatch(Style.ACCENTS[i], Style.ACCENT_NAMES[i], i == cur, () -> {
+            int sw = i == 0 ? Style.paletteColor(0, 0) : i == 7 ? Style.paletteColor(1, 0) : i == 8 ? Style.paletteColor(2, 0) : Style.ACCENTS[i];
+            sh.swatch(sw, Style.ACCENT_NAMES[i], i == cur, () -> {
                 Style.setAccentMode(this, which);
                 library.refresh();
             });

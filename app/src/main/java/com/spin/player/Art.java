@@ -96,4 +96,60 @@ final class Art {
         float val = (hue > 45 && hue < 170) ? 0.86f : 0.97f;
         return Color.HSVToColor(new float[]{hue, sat, val});
     }
+
+    /**
+     * Les trois couleurs les plus marquées de la pochette (principale, secondaire, tertiaire),
+     * en teintes bien distinctes ; null si la pochette est grise ou noire.
+     */
+    static int[] palette(Bitmap src) {
+        if (src == null) return null;
+        Bitmap s = Bitmap.createScaledBitmap(src.copy(Bitmap.Config.ARGB_8888, false), 40, 40, true);
+        int[] px = new int[40 * 40];
+        s.getPixels(px, 0, 40, 0, 0, 40, 40);
+        float[] weight = new float[24];
+        float[][] sum = new float[24][3];
+        float[] hsv = new float[3];
+        for (int c : px) {
+            Color.colorToHSV(c, hsv);
+            if (hsv[2] < 0.14f || hsv[1] < 0.14f) continue;
+            float wgt = hsv[1] * (0.35f + hsv[2]);
+            int b = Math.min(23, (int) (hsv[0] / 15f));
+            weight[b] += wgt;
+            sum[b][0] += hsv[0] * wgt; sum[b][1] += hsv[1] * wgt; sum[b][2] += hsv[2] * wgt;
+        }
+        int[] out = new int[3];
+        int n = 0;
+        boolean[] used = new boolean[24];
+        float first = 0;
+        while (n < 3) {
+            int best = -1;
+            float bw = 0;
+            for (int i = 0; i < 24; i++) {
+                if (used[i]) continue;
+                float wv = weight[i] + 0.5f * (weight[(i + 23) % 24] + weight[(i + 1) % 24]);
+                if (wv > bw) { bw = wv; best = i; }
+            }
+            // une couleur trop discrète ne compte pas (moins de 6 % de la principale)
+            if (best < 0 || weight[best] < 1.5f || (n > 0 && bw < first * 0.06f)) break;
+            if (n == 0) first = bw;
+            // les teintes voisines (±30°) appartiennent à la même couleur
+            for (int k = -2; k <= 2; k++) used[(best + k + 24) % 24] = true;
+            float hue = sum[best][0] / weight[best], sat = sum[best][1] / weight[best];
+            out[n++] = tone(hue, sat);
+        }
+        if (n == 0) return null;
+        // pochette presque d'une seule couleur : variations autour de la principale
+        float[] h0 = new float[3];
+        Color.colorToHSV(out[0], h0);
+        if (n < 2) out[1] = tone((h0[0] + 28) % 360, h0[1] * 0.8f);
+        if (n < 3) out[2] = tone((h0[0] + 332) % 360, h0[1] * 0.9f);
+        return out;
+    }
+
+    /** Une teinte rendue lisible sur fond noir (comme l'accent). */
+    private static int tone(float hue, float sat) {
+        sat = Math.max(0.42f, Math.min(0.8f, sat));
+        float val = (hue > 45 && hue < 170) ? 0.86f : 0.97f;
+        return Color.HSVToColor(new float[]{hue, sat, val});
+    }
 }

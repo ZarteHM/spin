@@ -81,6 +81,7 @@ final class DJ {
                 double days = h == null ? 9999 : (now - h.last) / 86400000.0;
                 double s = rnd.nextDouble() * 0.8;
                 boolean recentArtist = lastArtists.contains(a);
+                boolean liked = Likes.liked(c, t);
                 switch (mode) {
                     case LIGNEE: {
                         int common = 0;
@@ -89,6 +90,7 @@ final class DJ {
                         if (a.equals(refA)) s += 1.2;
                         if (recentArtist) s -= 1.6;
                         if (days < 1) s -= 1.5;
+                        if (liked) s += 0.8;
                         break;
                     }
                     case DECOUVERTE:
@@ -96,9 +98,10 @@ final class DJ {
                         if (recentArtist) s -= 2;
                         break;
                     case SOUVENIRS:
-                        if (plays == 0) { s -= 3; break; }
+                        if (plays == 0 && !liked) { s -= 3; break; }
                         s += Math.min(4, Math.log(1 + plays) * 1.4) + Math.min(3, days / 10.0);
                         if (days < 2) s -= 4;
+                        if (liked) s += 2;
                         if (recentArtist) s -= 1;
                         break;
                     case PLONGEE: {

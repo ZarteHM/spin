@@ -54,6 +54,8 @@ final class Player implements AudioEngine.Listener {
     /** Pochette floutée pour le fond, et couleur d'accent qu'on en tire (0 = aucune). */
     volatile Bitmap backdrop;
     volatile int coverAccent;
+    /** Les trois couleurs de la pochette (principale, secondaire, tertiaire), ou null. */
+    volatile int[] palette;
     /** Incrémenté à chaque changement de morceau ou de file : l'interface se redessine. */
     volatile int version;
     /** Dernier message d'erreur à afficher, puis remis à null par l'interface. */
@@ -412,6 +414,8 @@ final class Player implements AudioEngine.Listener {
         cover = null;
         backdrop = null;
         coverAccent = 0;
+        palette = null;
+        Style.coverPalette = null;
         ++version;
         new Thread(() -> {
             Bitmap b = null;
@@ -431,9 +435,10 @@ final class Player implements AudioEngine.Listener {
             } catch (Exception ignored) {}
             final Bitmap fb = b;
             final Bitmap blur = b != null ? Art.blurred(b) : null;
-            final int acc = b != null ? Art.accentOf(b) : 0;
+            final int[] pal = b != null ? Art.palette(b) : null;
+            final int acc = pal != null ? pal[0] : 0;
             h.post(() -> {
-                if (current() == t) { cover = fb; backdrop = blur; coverAccent = acc; version++; }
+                if (current() == t) { cover = fb; backdrop = blur; coverAccent = acc; palette = pal; Style.coverPalette = pal; version++; }
             });
         }, "spin-cover").start();
     }
@@ -480,13 +485,14 @@ final class Player implements AudioEngine.Listener {
         engine.fxSat = p.getFloat("fxSat", 0);
         engine.fxHiss = p.getFloat("fxHiss", 0);
         engine.fxLofi = p.getFloat("fxLofi", 0);
+        engine.fxCrackle = p.getFloat("fxCrackle", 0);
         engine.fxMotor = p.getFloat("fxMotor", 0.05f);
         engine.meca = p.getFloat("meca", 0.25f);
     }
 
     void saveSettings() {
         sp().edit().putFloat("fxWow", engine.fxWow).putFloat("fxFlutter", engine.fxFlutter)
-                .putFloat("fxSat", engine.fxSat).putFloat("fxHiss", engine.fxHiss).putFloat("fxLofi", engine.fxLofi)
+                .putFloat("fxSat", engine.fxSat).putFloat("fxHiss", engine.fxHiss).putFloat("fxLofi", engine.fxLofi).putFloat("fxCrackle", engine.fxCrackle)
                 .putFloat("fxMotor", engine.fxMotor).putFloat("meca", engine.meca).apply();
     }
 }

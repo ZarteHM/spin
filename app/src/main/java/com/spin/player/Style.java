@@ -27,8 +27,17 @@ final class Style {
     static final int MINT = 0xFF7CF2C2;
 
     /** Accents proposés ; le premier (0) = « d'après la pochette ». */
-    static final String[] ACCENT_NAMES = {"D'après la pochette", "Menthe", "Corail", "Ambre", "Lilas", "Azur", "Rose"};
-    static final int[] ACCENTS = {0, MINT, 0xFFFF7A59, 0xFFFFC145, 0xFFB79CFF, 0xFF5CC8FF, 0xFFFF6FA8};
+    static final String[] ACCENT_NAMES = {"Pochette · couleur principale", "Menthe", "Corail", "Ambre", "Lilas", "Azur", "Rose",
+            "Pochette · couleur secondaire", "Pochette · couleur tertiaire"};
+    static final int[] ACCENTS = {0, MINT, 0xFFFF7A59, 0xFFFFC145, 0xFFB79CFF, 0xFF5CC8FF, 0xFFFF6FA8, 0, 0};
+    /** Les trois couleurs de la pochette en cours (principale, secondaire, tertiaire), ou null. */
+    static volatile int[] coverPalette;
+
+    /** Couleur n (0, 1, 2) de la pochette, ou repli. */
+    static int paletteColor(int n, int fallback) {
+        int[] p = coverPalette;
+        return p != null && n < p.length && p[n] != 0 ? p[n] : fallback;
+    }
 
     /** Accent affiché (animé vers la cible quand le morceau change). */
     static volatile int accent = MINT;
@@ -48,6 +57,8 @@ final class Style {
     /** Couleur fixe choisie, ou celle tirée de la pochette. */
     static int targetAccent(Context c, int fromCover) {
         int m = accentMode(c);
+        if (m == 7) return paletteColor(1, fromCover != 0 ? fromCover : MINT);
+        if (m == 8) return paletteColor(2, fromCover != 0 ? fromCover : MINT);
         if (m > 0 && m < ACCENTS.length) return ACCENTS[m];
         return fromCover != 0 ? fromCover : MINT;
     }

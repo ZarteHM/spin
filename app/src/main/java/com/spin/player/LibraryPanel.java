@@ -132,7 +132,7 @@ final class LibraryPanel extends LinearLayout {
     private final Handler h = new Handler(Looper.getMainLooper());
     private final List<Page> stack = new ArrayList<>();
     private final TextView title;
-    private final IconButton back, searchBtn, viewBtn;
+    private final IconButton back, homeBtn, searchBtn, viewBtn;
     private final EditText search;
     private final View searchBox;
     private final ListView list;
@@ -170,6 +170,9 @@ final class LibraryPanel extends LinearLayout {
         back = new IconButton(c, R.drawable.ic_back, 24, "Retour");
         back.setOnClickListener(v -> back());
         top.addView(back, new LayoutParams(dp(48), dp(48)));
+        homeBtn = new IconButton(c, R.drawable.ic_home, 24, "Accueil");
+        homeBtn.setOnClickListener(v -> showTab(T_HOME));
+        top.addView(homeBtn, new LayoutParams(dp(48), dp(48)));
         title = new TextView(c);
         title.setTextColor(Style.TEXT);
         title.setTypeface(Style.bold());
@@ -358,6 +361,7 @@ final class LibraryPanel extends LinearLayout {
     boolean back() {
         if (searchBox.getVisibility() == VISIBLE) { toggleSearch(); return true; }
         if (stack.size() == 1 && tab == T_SOURCES && prevTab >= 0) { showTab(prevTab); return true; }
+        if (stack.size() == 1 && tab != T_HOME && tab != T_SOURCES) { showTab(T_HOME); return true; }
         if (stack.size() > 1) {
             stack.remove(stack.size() - 1);
             Page p = top();
@@ -423,7 +427,9 @@ final class LibraryPanel extends LinearLayout {
         title.setTextSize(nested ? 20 : 30);
         title.setTypeface(nested ? Style.bold() : Style.black());
         back.setVisibility(nested ? VISIBLE : GONE);
-        title.setPadding(nested ? dp(4) : dp(12), 0, dp(8), 0);
+        boolean home = !nested && tab != T_HOME;
+        homeBtn.setVisibility(home ? VISIBLE : GONE);
+        title.setPadding(nested || home ? dp(4) : dp(12), 0, dp(8), 0);
         tabScroll.setVisibility(nested ? GONE : VISIBLE);
         View old = content.findViewWithTag("form");
         if (old != null) content.removeView(old);
@@ -604,6 +610,12 @@ final class LibraryPanel extends LinearLayout {
                 .add(R.drawable.ic_play, "Lire maintenant", () -> { player.playNow(t); host.close(); })
                 .add(R.drawable.ic_play_next, "Lire ensuite", () -> { player.playNext(t); host.toast("Lu juste après le morceau en cours"); })
                 .add(R.drawable.ic_queue_add, "Ajouter à la file", () -> { player.enqueue(t); host.toast("Ajouté à la file"); })
+                .add(Likes.liked(getContext(), t) ? R.drawable.ic_heart : R.drawable.ic_heart_outline,
+                        Likes.liked(getContext(), t) ? "Je n'aime plus" : "J'aime", () -> {
+                            boolean on = Likes.toggle(getContext(), t);
+                            host.toast(on ? "Ajouté aux titres aimés" : "Retiré des titres aimés");
+                            if (tab == T_PLAYLISTS || tab == T_HOME) refresh();
+                        })
                 .add(R.drawable.ic_playlist, "Ajouter à une liste…", () -> addToPlaylist(java.util.Collections.singletonList(t)))
                 .add(R.drawable.ic_dj, "Lancer un DJ à partir de ce morceau", () -> djMenu(t));
         if (t.album != null && !t.album.isEmpty()) sh.add(R.drawable.ic_album, "Aller à l'album", t.album, () -> openAlbum(t));
@@ -747,8 +759,18 @@ final class LibraryPanel extends LinearLayout {
 
         // listes
         List<Playlists.Pl> pls = Playlists.local(c);
-        if (!pls.isEmpty()) {
+        List<Track> likedT = Likes.all(c);
+        if (!pls.isEmpty() || !likedT.isEmpty()) {
             List<Row> lr = new ArrayList<>();
+            if (!likedT.isEmpty()) {
+                Row lk = new Row();
+                lk.title = "Titres aimés";
+                lk.sub = Library.count(likedT.size());
+                lk.cover = coverKey(likedT.get(0));
+                lk.icon = R.drawable.ic_heart;
+                lk.click = () -> push(likedPage());
+                lr.add(lk);
+            }
             for (Playlists.Pl pl : pls) lr.add(playlistRow(pl));
             p.rows.add(section("Vos listes"));
             p.rows.add(carousel(lr, 0));
@@ -789,6 +811,15 @@ final class LibraryPanel extends LinearLayout {
         p.viewDefault = V_LIST;
         p.rows.add(action(R.drawable.ic_add, "Nouvelle liste", "Ajoutez-y des morceaux depuis leur menu ⋮", () ->
                 askName("Nouvelle liste", "", n -> { Playlists.create(c, n); refresh(); })));
+        List<Track> liked = Likes.all(c);
+        Row lk = new Row();
+        lk.title = "Titres aimés";
+        lk.sub = liked.isEmpty() ? "Touchez le cœur du lecteur pour en ajouter" : Library.count(liked.size());
+        lk.icon = R.drawable.ic_heart;
+        lk.iconTile = true;
+        lk.tint = 0xFFFF6FA8;
+        lk.click = () -> push(likedPage());
+        p.rows.add(lk);
         List<Playlists.Pl> loc = Playlists.local(c);
         if (!loc.isEmpty()) {
             p.rows.add(section("Sur le téléphone"));
@@ -819,6 +850,19 @@ final class LibraryPanel extends LinearLayout {
                 Playlists.refreshRemote(c, this::refresh);
                 refresh();
             }));
+        return p;
+    }
+
+    private Page likedPage() {
+        Page p = trackPage("Titres aimés", Likes.all(getContext()), true,
+                "Aucun titre aimé.\nTouchez le cœur à côté du titre, dans le lecteur.");
+        p.emptyIcon = R.drawable.ic_heart;
+        p.header.title = "Titres aimés";
+        if (!p.rows.isEmpty()) p.header.cover = p.rows.get(0).cover;
+        p.reload = () -> {
+            fillTracks(p, Likes.all(getContext()), true);
+            p.header.title = "Titres aimés";
+        };
         return p;
     }
 

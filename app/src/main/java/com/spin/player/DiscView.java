@@ -99,14 +99,13 @@ public class DiscView extends View {
     /** Couches fixes (la lumière ne tourne pas) : sous la partie qui tourne, et par-dessus. */
     private Bitmap under, over, marble;
     private String layerKey, marbleKey;
-    private float armAngle = Float.NaN, armLift = 1f;
     private final Paint bp = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final android.graphics.Path path = new android.graphics.Path();
 
     private static int vinylColor(int style, int acc) {
         switch (style) {
             case V_COLOR: return Style.mix(acc, 0xFF000000, 0.5f) | 0xFF000000;
-            case V_CLEAR: return Style.alpha(Style.mix(acc, 0xFFFFFFFF, 0.12f), 0x5C);
+            case V_CLEAR: return Style.alpha(acc, 0x2A);
             case V_MARBLE: return Style.mix(acc, 0xFF000000, 0.3f) | 0xFF000000;
             default: return 0xFF121215;
         }
@@ -133,8 +132,8 @@ public class DiscView extends View {
         under = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
         Canvas uc = new Canvas(under);
         Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
-        q.setShader(new RadialGradient(o, o + 9 * d, D * 1.1f, new int[]{style == V_CLEAR ? 0x55000000 : 0xB0000000,
-                style == V_CLEAR ? 0x40000000 : 0x90000000, 0}, new float[]{0f, 0.88f, 1f}, Shader.TileMode.CLAMP));
+        q.setShader(new RadialGradient(o, o + 9 * d, D * 1.1f, new int[]{style == V_CLEAR ? 0x14000000 : 0xB0000000,
+                style == V_CLEAR ? 0x22000000 : 0x90000000, 0}, new float[]{0f, 0.88f, 1f}, Shader.TileMode.CLAMP));
         uc.drawCircle(o, o + 9 * d, D * 1.1f, q);
         q.setShader(null);
         if (style != V_MARBLE && style != V_PICTURE) {
@@ -156,8 +155,9 @@ public class DiscView extends View {
         for (float r = rOut; r > rIn; r -= 1f) {
             float x = r / d;
             float v = 0.5f + 0.3f * (float) Math.sin(x * 0.9f + ph1) * (float) Math.sin(x * 0.13f + ph2) + 0.2f * rnd.nextFloat();
-            if (v > 0.55f) q.setColor(Style.alpha(0xFFFFFF, Math.round((v - 0.55f) * (light ? 60 : 44))));
-            else q.setColor(Style.alpha(0x000000, Math.round((0.55f - v) * 90)));
+            float gk = style == V_CLEAR ? 0.35f : 1f; // translucide : des sillons à peine marqués, on voit au travers
+            if (v > 0.55f) q.setColor(Style.alpha(0xFFFFFF, Math.round((v - 0.55f) * (light ? 60 : 44) * gk)));
+            else q.setColor(Style.alpha(0x000000, Math.round((0.55f - v) * 90 * gk)));
             oc.drawCircle(o, o, r, q);
         }
         // plages : des séparations plus lisses entre les morceaux
@@ -203,7 +203,9 @@ public class DiscView extends View {
 
     /** Marbre procédural : volutes entre l'accent, une teinte claire et une teinte sombre. */
     private void buildMarble(int acc) {
-        String key = acc + "/" + seed();
+        int p0 = Style.paletteColor(0, acc), p1 = Style.paletteColor(1, Style.mix(acc, 0xFFFFFFFF, 0.5f)),
+                p2 = Style.paletteColor(2, Style.mix(acc, 0xFF000000, 0.4f));
+        String key = p0 + "/" + p1 + "/" + p2 + "/" + seed();
         if (key.equals(marbleKey)) return;
         marbleKey = key;
         int n = 256;
@@ -211,7 +213,8 @@ public class DiscView extends View {
         java.util.Random r = new java.util.Random(seed());
         float[] g = new float[64 * 64];
         for (int i = 0; i < g.length; i++) g[i] = r.nextFloat();
-        int c0 = Style.mix(acc, 0xFF000000, 0.45f), c1 = acc, c2 = Style.mix(acc, 0xFFFFFFFF, 0.55f);
+        // les trois couleurs de la pochette, en volutes
+        int c0 = Style.mix(p2, 0xFF000000, 0.35f), c1 = p0, c2 = Style.mix(p1, 0xFFFFFFFF, 0.25f);
         float ph = r.nextFloat() * 6f;
         for (int y = 0; y < n; y++)
             for (int x = 0; x < n; x++) {
@@ -247,21 +250,72 @@ public class DiscView extends View {
         p.setShader(null);
     }
 
+    // ---------- verre sablé derrière le disque ----------
+    private Bitmap grain;
+
+    private Bitmap grain() {
+        if (grain != null) return grain;
+        int n = 160;
+        int[] px = new int[n * n];
+        java.util.Random r = new java.util.Random(11);
+        for (int i = 0; i < px.length; i++) {
+            int v = r.nextInt(256);
+            // grain fin et irrégulier, clair ou sombre : l'aspect d'un verre dépoli au sable
+            px[i] = v > 200 ? Style.alpha(0xFFFFFF, (v - 200) / 3) : v < 40 ? Style.alpha(0x000000, (40 - v) / 2) : 0;
+        }
+        grain = Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888);
+        return grain;
+    }
+
+    private void drawGlass(Canvas c, float cx, float cy, float R) {
+        float half = R + 14 * d, rad = 34 * d;
+        rf.set(cx - half, cy - half, cx + half, cy + half);
+        p.setStyle(Paint.Style.FILL);
+        // ombre douce sous la plaque
+        p.setShader(new RadialGradient(cx, cy + 16 * d, half * 1.25f, new int[]{0x40000000, 0x26000000, 0}, new float[]{0f, 0.75f, 1f}, Shader.TileMode.CLAMP));
+        c.drawCircle(cx, cy + 16 * d, half * 1.25f, p);
+        // la plaque : un voile clair, plus lumineux en haut à gauche
+        p.setShader(new android.graphics.LinearGradient(rf.left, rf.top, rf.right, rf.bottom,
+                new int[]{0x2EFFFFFF, 0x14FFFFFF, 0x0AFFFFFF}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRoundRect(rf, rad, rad, p);
+        // la texture sablée
+        BitmapShader gs = new BitmapShader(grain(), Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        p.setShader(gs);
+        c.drawRoundRect(rf, rad, rad, p);
+        // stries obliques très légères : verre structuré
+        p.setShader(new android.graphics.LinearGradient(rf.left, rf.top, rf.left + 9 * d, rf.top + 9 * d,
+                new int[]{0x00FFFFFF, 0x0CFFFFFF, 0x00FFFFFF}, null, Shader.TileMode.MIRROR));
+        c.drawRoundRect(rf, rad, rad, p);
+        p.setShader(null);
+        // tranche : liseré clair en haut, discret en bas
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.2f * d);
+        p.setShader(new android.graphics.LinearGradient(0, rf.top, 0, rf.bottom, 0x55FFFFFF, 0x12FFFFFF, Shader.TileMode.CLAMP));
+        c.drawRoundRect(rf, rad, rad, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** Animation du cœur quand on aime le morceau. */
+    private long likedAt;
+    void likePulse() { likedAt = System.currentTimeMillis(); invalidate(); }
+
     @Override
     protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
-        float S = Math.min(w, h);
-        if (S <= 0) return;
-        // le disque laisse la place du bras en haut à droite
-        float D = S * 0.41f;
-        float cx = w / 2f - S * 0.05f, cy = h / 2f + S * 0.055f;
+        float cx = w / 2f, cy = h / 2f;
+        float R = Math.min(w, h) / 2f - 20 * d;
+        if (R <= 0) return;
+        float D = R * 0.885f;
         float L = D * 0.40f;
         int acc = Style.accent;
         int style = Style.vinylMode(getContext());
         Player pl = Player.get();
         Bitmap cov = pl != null ? pl.cover : null;
+        Track cur = pl != null ? pl.current() : null;
+        boolean liked = Likes.liked(getContext(), cur);
         if (style == V_PICTURE && cov == null) style = V_BLACK;
-        int layerAcc = Style.targetAccent(getContext(), pl != null ? pl.coverAccent : 0);
+        int layerAcc = Style.paletteColor(0, Style.targetAccent(getContext(), pl != null ? pl.coverAccent : 0));
         buildLayers(D, L, style, layerAcc);
         boolean scrub = engine.scrubbing || touching;
         touchGlow += ((scrub ? 1f : 0f) - touchGlow) * 0.2f;
@@ -271,8 +325,41 @@ public class DiscView extends View {
         float frac = len > 0 ? (float) Math.min(1, Math.max(0, pos / len)) : 0;
         float angle = (float) Math.toDegrees((pos / AudioEngine.SR) * RAD_PER_SEC);
 
+        drawGlass(c, cx, cy, R);
+
+        // cadran : graduations fines
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        for (int i = 0; i < 120; i++) {
+            double a = i * Math.PI * 2 / 120 - Math.PI / 2;
+            boolean major = i % 10 == 0;
+            float r0 = R * (major ? 0.935f : 0.952f), r1 = R * 0.968f;
+            p.setStrokeWidth((major ? 1.6f : 1f) * d);
+            p.setColor(i / 120f <= frac ? Style.alpha(acc, major ? 0xCC : 0x77) : (major ? 0x38FFFFFF : 0x1AFFFFFF));
+            c.drawLine(cx + (float) Math.cos(a) * r0, cy + (float) Math.sin(a) * r0,
+                    cx + (float) Math.cos(a) * r1, cy + (float) Math.sin(a) * r1, p);
+        }
+        // arc d'avancement
+        float ar = R * 0.995f;
+        rf.set(cx - ar, cy - ar, cx + ar, cy + ar);
+        arc.setStrokeWidth((2.5f + touchGlow * 1.5f) * d);
+        arc.setColor(0x14FFFFFF);
+        c.drawArc(rf, -90, 360, false, arc);
+        if (frac > 0) {
+            arc.setColor(acc);
+            arc.setShadowLayer((6 + 6 * touchGlow) * d, 0, 0, Style.alpha(acc, 0x99));
+            c.drawArc(rf, -90, Math.max(0.6f, 360 * frac), false, arc);
+            arc.clearShadowLayer();
+            double ea = Math.toRadians(-90 + 360 * frac);
+            float ex = cx + (float) Math.cos(ea) * ar, ey = cy + (float) Math.sin(ea) * ar;
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(acc);
+            c.drawCircle(ex, ey, (4.5f + 2 * touchGlow) * d, p);
+            p.setColor(0xFFFFFFFF);
+            c.drawCircle(ex, ey, 1.8f * d, p);
+        }
+
         c.drawBitmap(under, cx - under.getWidth() / 2f, cy - under.getHeight() / 2f, bp);
-        // la partie qui tourne : marbre ou image imprimée sur toute la galette
         if (style == V_MARBLE) {
             buildMarble(layerAcc);
             drawBitmapCircle(c, marble, cx, cy, D, angle);
@@ -280,6 +367,36 @@ public class DiscView extends View {
             drawBitmapCircle(c, cov, cx, cy, D, angle);
         }
         c.drawBitmap(over, cx - over.getWidth() / 2f, cy - over.getHeight() / 2f, bp);
+
+        // aimé : reflet irisé (fixe) sur toute la galette
+        if (liked) {
+            p.setStyle(Paint.Style.FILL);
+            Shader mask = new RadialGradient(cx, cy, D, new int[]{0, 0, 0xFFFFFFFF, 0xFFFFFFFF},
+                    new float[]{0f, L / D, 0.62f, 1f}, Shader.TileMode.CLAMP);
+            Shader iris = new SweepGradient(cx, cy, new int[]{0x00FF6FA8, 0x30FF6FA8, 0x2CFFC145, 0x287CF2C2, 0x2C5CC8FF, 0x30B79CFF, 0x00B79CFF,
+                    0x00FF6FA8, 0x26FF6FA8, 0x22FFC145, 0x1E7CF2C2, 0x225CC8FF, 0x00B79CFF},
+                    new float[]{0.18f, 0.24f, 0.29f, 0.34f, 0.39f, 0.44f, 0.5f, 0.68f, 0.74f, 0.79f, 0.84f, 0.89f, 0.95f});
+            p.setShader(new android.graphics.ComposeShader(mask, iris, android.graphics.PorterDuff.Mode.SRC_IN));
+            c.drawCircle(cx, cy, D, p);
+            p.setShader(null);
+        }
+
+        // le sillon lu : un anneau discret et un point qui tourne avec le disque et avance vers le centre
+        float rIn = D * 0.5f, rOut = D * 0.955f;
+        float gr = rOut - (rOut - rIn) * frac;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.2f * d);
+        p.setColor(Style.alpha(acc, len > 0 ? 0x3A : 0));
+        c.drawCircle(cx, cy, gr, p);
+        p.setStyle(Paint.Style.FILL);
+        double da = Math.toRadians(angle - 90);
+        float dx = cx + (float) Math.cos(da) * gr, dy = cy + (float) Math.sin(da) * gr;
+        p.setColor(Style.alpha(acc, 0x55));
+        c.drawCircle(dx, dy, 5.5f * d, p);
+        p.setColor(acc);
+        c.drawCircle(dx, dy, 3f * d, p);
+        p.setColor(0xFFFFFFFF);
+        c.drawCircle(dx, dy, 1.3f * d, p);
 
         // étiquette : la pochette, ou une étiquette à la couleur de l'accent avec le titre
         if (style != V_PICTURE) {
@@ -292,7 +409,6 @@ public class DiscView extends View {
                         Style.mix(acc, 0xFF000000, 0.4f), Shader.TileMode.CLAMP));
                 c.drawCircle(cx, cy, L, p);
                 p.setShader(null);
-                Track t = pl != null ? pl.current() : null;
                 p.setTextAlign(Paint.Align.CENTER);
                 p.setColor(Style.alpha(Style.onAccent(acc), 0xCC));
                 p.setTypeface(Style.black());
@@ -300,20 +416,19 @@ public class DiscView extends View {
                 p.setLetterSpacing(0.25f);
                 c.drawText("SPIN", cx, cy - L * 0.42f, p);
                 p.setLetterSpacing(0);
-                if (t != null) {
+                if (cur != null) {
                     p.setTypeface(Style.medium());
                     p.setTextSize(L * 0.13f);
-                    String tt = t.title.length() > 22 ? t.title.substring(0, 21) + "…" : t.title;
+                    String tt = cur.title.length() > 22 ? cur.title.substring(0, 21) + "…" : cur.title;
                     c.drawText(tt, cx, cy + L * 0.45f, p);
-                    if (t.artist != null) {
+                    if (cur.artist != null) {
                         p.setTextSize(L * 0.1f);
                         p.setColor(Style.alpha(Style.onAccent(acc), 0x99));
-                        c.drawText(t.artist.length() > 28 ? t.artist.substring(0, 27) + "…" : t.artist, cx, cy + L * 0.62f, p);
+                        c.drawText(cur.artist.length() > 28 ? cur.artist.substring(0, 27) + "…" : cur.artist, cx, cy + L * 0.62f, p);
                     }
                 }
                 c.restore();
             }
-            // bord de l'étiquette et léger reflet
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(1.4f * d);
             p.setColor(0x50000000);
@@ -324,6 +439,30 @@ public class DiscView extends View {
             c.drawCircle(cx, cy, L, p);
             p.setShader(null);
         }
+
+        // aimé : un petit cœur imprimé au bord de l'étiquette, qui tourne avec le disque
+        long since = System.currentTimeMillis() - likedAt;
+        float pulse = since < 600 ? (float) Math.sin(Math.PI * since / 600.0) : 0;
+        if (liked) {
+            c.save();
+            c.rotate(angle, cx, cy);
+            float hs = (7f + 6f * pulse) * d;
+            float hx = cx, hy = cy - L - 9 * d;
+            Drawable hd = getContext().getDrawable(com.spin.player.R.drawable.ic_heart).mutate();
+            hd.setTint(0xFFFF6FA8);
+            hd.setBounds(Math.round(hx - hs), Math.round(hy - hs), Math.round(hx + hs), Math.round(hy + hs));
+            hd.draw(c);
+            c.restore();
+        }
+        if (pulse > 0) {
+            // halo rose qui s'ouvre puis s'éteint
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(3 * d * pulse);
+            p.setColor(Style.alpha(0xFF6FA8, Math.round(0x90 * pulse)));
+            c.drawCircle(cx, cy, D * (1.0f + 0.04f * (since / 600f)), p);
+            p.setStyle(Paint.Style.FILL);
+        }
+
         // axe métallique
         float sp = 4.5f * d;
         p.setShader(new RadialGradient(cx - sp * 0.3f, cy - sp * 0.3f, sp * 1.6f, 0xFFF2F3F5, 0xFF6E7078, Shader.TileMode.CLAMP));
@@ -335,97 +474,8 @@ public class DiscView extends View {
         c.drawCircle(cx, cy, sp, p);
         p.setStyle(Paint.Style.FILL);
 
-        // bras : posé sur le sillon qui correspond à l'avancement, levé en pause, au repos sans morceau
         boolean playing = engine.mode == AudioEngine.PLAY;
-        boolean animating = drawArm(c, cx, cy, D, L, frac, len > 0, playing || scrub, acc);
-
-        if (playing || flinging || touchGlow > 0.01f || engine.scrubbing || animating) postInvalidateOnAnimation();
-    }
-
-    /** Angle du bras (radians) pour que la pointe soit à la distance r du centre. */
-    private static float armFor(float px, float py, float cx, float cy, float len, float r, int sign) {
-        float vx = px - cx, vy = py - cy;
-        float vv = (float) Math.hypot(vx, vy);
-        float k = (r * r - vv * vv - len * len) / (2 * len);
-        float cos = Math.max(-1f, Math.min(1f, k / vv));
-        return (float) (Math.atan2(vy, vx) + sign * Math.acos(cos));
-    }
-
-    private boolean drawArm(Canvas c, float cx, float cy, float D, float L, float frac, boolean loaded, boolean down, int acc) {
-        // pivot en haut à droite : la pointe part vers 4 h et descend en diagonale vers le centre
-        float px = Math.min(getWidth() - 16 * d, cx + D * 0.95f), py = Math.max(20 * d, cy - D * 0.95f);
-        float len = D * 1.55f;
-        // côté du bras : celui où la pointe passe à droite du centre
-        float t1 = armFor(px, py, cx, cy, len, D * 0.8f, 1), t2 = armFor(px, py, cx, cy, len, D * 0.8f, -1);
-        int sign = px + len * Math.cos(t1) > px + len * Math.cos(t2) ? 1 : -1;
-        float target = loaded ? armFor(px, py, cx, cy, len, D * 0.955f - (D * 0.955f - D * 0.5f) * frac, sign)
-                : armFor(px, py, cx, cy, len, D * 1.13f, sign);
-        if (Float.isNaN(armAngle)) armAngle = target;
-        float diff = target - armAngle;
-        boolean moving = Math.abs(diff) > 0.002f;
-        armAngle += Math.abs(diff) < 0.02f ? diff : diff * 0.12f;
-        float liftT = down && loaded ? 0f : 1f;
-        armLift += (liftT - armLift) * 0.15f;
-        boolean lifting = Math.abs(liftT - armLift) > 0.01f;
-
-        float ux = (float) Math.cos(armAngle), uy = (float) Math.sin(armAngle);
-        // ombre (plus décalée quand le bras est levé), puis le bras
-        float sx = (3 + 7 * armLift) * d, sy = (5 + 11 * armLift) * d;
-        armShape(c, px + sx, py + sy, ux, uy, len, D, true, acc);
-        armShape(c, px, py, ux, uy, len, D, false, acc);
-        return moving || lifting;
-    }
-
-    private void armShape(Canvas c, float px, float py, float ux, float uy, float len, float D, boolean shadow, int acc) {
-        int sh = 0x55000000;
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeCap(Paint.Cap.ROUND);
-        // contrepoids
-        float cwx = px - ux * D * 0.2f, cwy = py - uy * D * 0.2f;
-        p.setStrokeWidth(D * 0.075f);
-        p.setColor(shadow ? sh : 0xFF3A3B42);
-        c.drawLine(px - ux * D * 0.12f, py - uy * D * 0.12f, cwx, cwy, p);
-        // tube
-        float ex = px + ux * len * 0.84f, ey = py + uy * len * 0.84f;
-        p.setStrokeWidth(4.2f * d);
-        if (!shadow) p.setShader(new android.graphics.LinearGradient(px, py, ex, ey, 0xFFE6E8EC, 0xFFA7AAB2, Shader.TileMode.CLAMP));
-        else p.setColor(sh);
-        c.drawLine(px, py, ex, ey, p);
-        p.setShader(null);
-        if (!shadow) {
-            p.setStrokeWidth(1f * d);
-            p.setColor(0x66FFFFFF);
-            c.drawLine(px - uy * 1.2f * d, py + ux * 1.2f * d, ex - uy * 1.2f * d, ey + ux * 1.2f * d, p);
-        }
-        // tête de lecture, légèrement décalée comme sur une vraie platine
-        double a = Math.atan2(uy, ux) + Math.toRadians(-24);
-        float hx = (float) Math.cos(a), hy = (float) Math.sin(a);
-        float hl = D * 0.17f;
-        p.setStrokeCap(Paint.Cap.SQUARE);
-        p.setStrokeWidth(D * 0.07f);
-        p.setColor(shadow ? sh : 0xFF26272D);
-        c.drawLine(ex, ey, ex + hx * hl, ey + hy * hl, p);
-        if (!shadow) {
-            // lève-bras, à la couleur de l'accent
-            p.setStrokeWidth(2.2f * d);
-            p.setStrokeCap(Paint.Cap.ROUND);
-            p.setColor(acc);
-            float mx = ex + hx * hl * 0.55f, my = ey + hy * hl * 0.55f;
-            c.drawLine(mx, my, mx - hy * D * 0.07f, my + hx * D * 0.07f, p);
-        }
-        p.setStrokeCap(Paint.Cap.ROUND);
-        // pivot
-        p.setStyle(Paint.Style.FILL);
-        if (shadow) {
-            p.setColor(sh);
-            c.drawCircle(px, py, D * 0.1f, p);
-            return;
-        }
-        p.setShader(new RadialGradient(px - D * 0.03f, py - D * 0.03f, D * 0.14f, 0xFF3C3D44, 0xFF17181C, Shader.TileMode.CLAMP));
-        c.drawCircle(px, py, D * 0.1f, p);
-        p.setShader(new RadialGradient(px - D * 0.015f, py - D * 0.015f, D * 0.06f, 0xFFF0F1F4, 0xFF80838C, Shader.TileMode.CLAMP));
-        c.drawCircle(px, py, D * 0.048f, p);
-        p.setShader(null);
+        if (playing || flinging || touchGlow > 0.01f || engine.scrubbing || since < 650) postInvalidateOnAnimation();
     }
 
     private float angleOf(MotionEvent e) {
