@@ -104,7 +104,13 @@ public class DiscView extends View {
 
     private static int vinylColor(int style, int acc) {
         switch (style) {
-            case V_COLOR: return Style.mix(acc, 0xFF000000, 0.5f) | 0xFF000000;
+            case V_COLOR: {
+                float[] h = new float[3];
+                android.graphics.Color.colorToHSV(acc, h);
+                // noir ou blanc de la pochette : le disque est noir ou blanc
+                if (h[1] < 0.1f) return Style.mix(acc, 0xFF000000, 0.12f) | 0xFF000000;
+                return Style.mix(acc, 0xFF000000, 0.5f) | 0xFF000000;
+            }
             case V_CLEAR: return Style.alpha(acc, 0x2A);
             case V_MARBLE: return Style.mix(acc, 0xFF000000, 0.3f) | 0xFF000000;
             default: return 0xFF121215;
@@ -132,10 +138,21 @@ public class DiscView extends View {
         under = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
         Canvas uc = new Canvas(under);
         Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
-        q.setShader(new RadialGradient(o, o + 9 * d, D * 1.1f, new int[]{style == V_CLEAR ? 0x14000000 : 0xB0000000,
-                style == V_CLEAR ? 0x22000000 : 0x90000000, 0}, new float[]{0f, 0.88f, 1f}, Shader.TileMode.CLAMP));
-        uc.drawCircle(o, o + 9 * d, D * 1.1f, q);
+        // la lumière vient d'en haut à droite : l'ombre tombe en bas à gauche
+        float sx = -7 * d, sy = 10 * d;
+        q.setShader(new RadialGradient(o + sx, o + sy, D * 1.1f, new int[]{style == V_CLEAR ? 0x18000000 : 0xB0000000,
+                style == V_CLEAR ? 0x26000000 : 0x90000000, 0}, new float[]{0f, 0.88f, 1f}, Shader.TileMode.CLAMP));
+        uc.drawCircle(o + sx, o + sy, D * 1.1f, q);
         q.setShader(null);
+        if (style == V_CLEAR) {
+            // lumière colorée qui traverse le disque et se pose sur le verre, décalée en bas à gauche
+            int tint = acc | 0xFF000000;
+            float tx = o - D * 0.12f, ty = o + D * 0.16f;
+            q.setShader(new RadialGradient(tx, ty, D * 1.05f, new int[]{Style.alpha(tint, 0x46), Style.alpha(tint, 0x30), 0},
+                    new float[]{0f, 0.8f, 1f}, Shader.TileMode.CLAMP));
+            uc.drawCircle(tx, ty, D * 1.05f, q);
+            q.setShader(null);
+        }
         if (style != V_MARBLE && style != V_PICTURE) {
             int base = vinylColor(style, acc);
             q.setShader(new RadialGradient(o, o - D * 0.2f, D * 1.25f, Style.mix(base, 0xFFFFFFFF, light ? 0.08f : 0.035f),
@@ -190,6 +207,27 @@ public class DiscView extends View {
         q.setShader(new android.graphics.ComposeShader(mask, sweep, android.graphics.PorterDuff.Mode.SRC_IN));
         oc.drawCircle(o, o, D, q);
         q.setShader(null);
+        if (style == V_CLEAR) {
+            // diffusion : la matière s'éclaire du côté de la lumière (en haut à droite), dans la couleur du disque
+            int tint = acc | 0xFF000000;
+            float lx = o + D * 0.55f, ly = o - D * 0.55f;
+            q.setStyle(Paint.Style.FILL);
+            Shader glow = new RadialGradient(lx, ly, D * 1.15f,
+                    new int[]{Style.alpha(Style.mix(tint, 0xFFFFFFFF, 0.6f), 0x70), Style.alpha(Style.mix(tint, 0xFFFFFFFF, 0.25f), 0x38),
+                            Style.alpha(tint, 0x10), 0}, new float[]{0f, 0.35f, 0.75f, 1f}, Shader.TileMode.CLAMP);
+            Shader disc = new RadialGradient(o, o, D, new int[]{0, 0, 0xFFFFFFFF}, new float[]{0f, L / D - 0.001f, L / D}, Shader.TileMode.CLAMP);
+            q.setShader(new android.graphics.ComposeShader(disc, glow, android.graphics.PorterDuff.Mode.SRC_IN));
+            oc.drawCircle(o, o, D, q);
+            // la tranche : brillante là où la lumière entre, colorée là où elle ressort (en bas à gauche)
+            q.setStyle(Paint.Style.STROKE);
+            q.setStrokeWidth(2.4f * d);
+            q.setShader(new SweepGradient(o, o,
+                    new int[]{Style.alpha(tint, 0x30), Style.alpha(tint, 0xB0), Style.alpha(tint, 0x30), 0x20FFFFFF, 0xC0FFFFFF, 0x20FFFFFF, Style.alpha(tint, 0x30)},
+                    new float[]{0f, 0.375f, 0.55f, 0.7f, 0.875f, 0.97f, 1f}));
+            oc.drawCircle(o, o, D - 1.3f * d, q);
+            q.setShader(null);
+            q.setStyle(Paint.Style.FILL);
+        }
         // tranche : liseré clair en haut, sombre en bas
         q.setStyle(Paint.Style.STROKE);
         q.setStrokeWidth(1.4f * d);
@@ -440,20 +478,9 @@ public class DiscView extends View {
             p.setShader(null);
         }
 
-        // aimé : un petit cœur imprimé au bord de l'étiquette, qui tourne avec le disque
+        // aimé : un halo rose s'ouvre au moment du j'aime
         long since = System.currentTimeMillis() - likedAt;
         float pulse = since < 600 ? (float) Math.sin(Math.PI * since / 600.0) : 0;
-        if (liked) {
-            c.save();
-            c.rotate(angle, cx, cy);
-            float hs = (7f + 6f * pulse) * d;
-            float hx = cx, hy = cy - L - 9 * d;
-            Drawable hd = getContext().getDrawable(com.spin.player.R.drawable.ic_heart).mutate();
-            hd.setTint(0xFFFF6FA8);
-            hd.setBounds(Math.round(hx - hs), Math.round(hy - hs), Math.round(hx + hs), Math.round(hy + hs));
-            hd.draw(c);
-            c.restore();
-        }
         if (pulse > 0) {
             // halo rose qui s'ouvre puis s'éteint
             p.setStyle(Paint.Style.STROKE);

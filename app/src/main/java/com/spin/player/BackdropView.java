@@ -28,7 +28,7 @@ public class BackdropView extends View {
     /** Phase du mouvement : n'avance que pendant la lecture. */
     private double phase;
     private long lastFrame;
-    private float level;
+    private float level, kick;
 
     public BackdropView(Context c) { super(c); }
 
@@ -80,37 +80,45 @@ public class BackdropView extends View {
         lastFrame = now;
         if (playing) phase += dt * e.speed;
 
-        // volume du moment, lissé : les nappes respirent avec la musique
+        // volume du moment : lissé pour la respiration, et ses à-coups pour la vibration
         float target = 0;
         Tape tp = e != null ? e.tape() : null;
         if (playing && tp != null && e.length() > 0) {
             int i = (int) Math.min(Tape.PEAKS - 1, Math.max(0, e.pos / e.length() * Tape.PEAKS));
             target = Math.min(1f, tp.peaks[i] * 1.4f);
         }
-        level += (target - level) * 0.12f;
+        float kickNow = Math.max(0, target - level);
+        level += (target - level) * 0.15f;
+        kick = Math.max(kick * 0.82f, kickNow);
 
         // la pochette, en filigrane
         float t = fade();
-        if (prev != null && t < 1) drawCrop(c, prev, Math.round(70 * (1 - t)));
-        if (cur != null) drawCrop(c, cur, Math.round(70 * t));
+        if (prev != null && t < 1) drawCrop(c, prev, Math.round(55 * (1 - t)));
+        if (cur != null) drawCrop(c, cur, Math.round(55 * t));
 
-        // trois nappes de couleur qui dérivent
+        // trois lumières, une par couleur, bien séparées, qui dérivent et vibrent avec le son
         int[] cp = currentPal();
         float big = Math.max(w, h);
-        double ph = phase * 0.11;
+        double ph = phase * 0.13;
         float[][] path = {
-                {0.30f, 0.22f, 0.62f, 1.0f, 1.3f},
-                {0.78f, 0.48f, 0.55f, 0.8f, 1.7f},
-                {0.38f, 0.78f, 0.50f, 1.25f, 0.9f},
+                {0.22f, 0.20f, 0.50f, 1.0f, 1.3f},
+                {0.86f, 0.36f, 0.46f, 0.8f, 1.7f},
+                {0.40f, 0.70f, 0.44f, 1.25f, 0.9f},
         };
+        float jitter = 6f * kick;
         for (int i = 2; i >= 0; i--) {
             float[] q = path[i];
-            float x = w * (q[0] + 0.22f * (float) Math.sin(ph * q[3] + i * 2.1));
-            float y = h * (q[1] + 0.14f * (float) Math.cos(ph * q[4] + i * 1.3));
-            float r = big * q[2] * (1f + 0.10f * level + 0.04f * (float) Math.sin(ph * 2.3 + i));
-            int col = Style.mix(cp[i], 0xFF000000, 0.35f);
-            blob.setShader(new RadialGradient(x, y, r, new int[]{Style.alpha(col, i == 0 ? 0xC0 : 0xA0), Style.alpha(col, 0x40), 0},
-                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            float x = w * (q[0] + 0.16f * (float) Math.sin(ph * q[3] + i * 2.1)) + jitter * (float) Math.sin(phase * 47 + i * 3);
+            float y = h * (q[1] + 0.10f * (float) Math.cos(ph * q[4] + i * 1.3)) + jitter * (float) Math.cos(phase * 53 + i);
+            float r = big * q[2] * (1f + 0.16f * level + 0.14f * kick + 0.04f * (float) Math.sin(ph * 2.3 + i));
+            int col = cp[i];
+            // une lumière noire ne se verrait pas : elle devient un gris profond
+            float[] hv = new float[3];
+            android.graphics.Color.colorToHSV(col, hv);
+            if (hv[2] < 0.3f) col = 0xFF3A3A44;
+            int a0 = Math.min(0xFF, Math.round((i == 0 ? 0xD8 : 0xC8) * (0.85f + 0.15f * level + 0.2f * kick)));
+            blob.setShader(new RadialGradient(x, y, r, new int[]{Style.alpha(col, a0), Style.alpha(col, a0 / 3), 0},
+                    new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
             c.drawCircle(x, y, r, blob);
         }
         blob.setShader(null);
@@ -119,7 +127,7 @@ public class BackdropView extends View {
         if (shadeH != (int) h) {
             shadeH = (int) h;
             shade.setShader(new LinearGradient(0, 0, 0, h,
-                    new int[]{0x66000000, 0x80000000, 0xD0000000, 0xF0000000}, new float[]{0f, 0.42f, 0.74f, 1f}, Shader.TileMode.CLAMP));
+                    new int[]{0x40000000, 0x60000000, 0xC0000000, 0xEE000000}, new float[]{0f, 0.45f, 0.76f, 1f}, Shader.TileMode.CLAMP));
         }
         c.drawRect(0, 0, w, h, shade);
 

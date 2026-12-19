@@ -31,16 +31,16 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 - **Le cadran** autour du disque montre l'avancement ; **le point** sur le vinyle tourne avec lui et avance
   du bord vers l'étiquette au fil du morceau, comme une tête de lecture sur le sillon.
 - Le disque repose sur une plaque de **verre sablé**.
-- **J'aime** (le cœur à côté du titre) : le vinyle d'un titre aimé prend un reflet irisé et un petit cœur
-  imprimé près de l'étiquette. Les titres aimés ont leur liste ; sur Jellyfin et Plex, le j'aime est aussi
+- **J'aime** (le cœur à côté du titre) : le vinyle d'un titre aimé prend un reflet irisé. Les titres aimés ont leur liste ; sur Jellyfin et Plex, le j'aime est aussi
   envoyé au serveur (favori, 5 étoiles).
 - **Titre et artiste cliquables** : le titre (ou le nom de l'album en haut) ouvre la page de l'album,
   l'artiste ouvre sa page.
 - **Qualité du fichier** sous l'artiste : codec, bits ou débit, fréquence (« FLAC · 24 bits · 96 kHz »,
   « MP3 · 320 kbit/s · 44,1 kHz »), avec une pastille HI-RES au-delà de 16 bits / 48 kHz en sans perte.
 - **L'onde** du morceau entier, sous le titre : touchez ou glissez dessus pour vous y placer.
-- **Le fond** : les trois couleurs dominantes de la pochette en nappes qui dérivent pendant la lecture et
-  respirent avec le volume. **La couleur d'accent** (boutons, onde, cadran) est la couleur principale,
+- **Le fond** : trois lumières aux couleurs dominantes de la pochette (noir, blanc et gris compris), qui
+  dérivent pendant la lecture, respirent avec le volume et vibrent légèrement sur les attaques.
+- **Translucide** : éclairé d'en haut à droite, le disque diffuse la lumière dans sa couleur et la projette sur le verre. **La couleur d'accent** (boutons, onde, cadran) est la couleur principale,
   secondaire ou tertiaire de la pochette, ou une couleur fixe (Menthe, Corail, Ambre, Lilas, Azur, Rose).
   Les vinyles colorés et marbrés prennent aussi les couleurs de la pochette.
 - Commandes : aléatoire · précédent (ou début du morceau après 3 s) · lecture/pause · suivant · répéter la file,
