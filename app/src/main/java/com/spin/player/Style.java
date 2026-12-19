@@ -47,7 +47,15 @@ final class Style {
     static Typeface regular() { return Typeface.create("sans-serif", Typeface.NORMAL); }
     static Typeface black() { return Typeface.create("sans-serif-black", Typeface.NORMAL); }
 
-    static final String[] VINYL_NAMES = {"Noir", "Couleur de l'album", "Translucide", "Marbré", "Picture disc", "Blanc"};
+    static final String[] VINYL_NAMES = {"Noir", "Couleur de l'album", "Translucide", "Marbré", "Picture disc", "Blanc",
+            "Liquide pailleté", "Couleur dans la couleur", "Éclaboussures", "Fumé", "Zootrope", "Galaxie"};
+
+    /** Pastille de chaque matière dans le menu (0 : la pochette). */
+    static int[] vinylSwatches(int acc) {
+        int p0 = paletteColor(0, acc), p1 = paletteColor(1, mix(acc, 0xFFFFFFFF, 0.5f));
+        return new int[]{0xFF121215, mix(acc, 0xFF000000, 0.38f), alpha(acc, 0x88), acc, 0, 0xFFE4E4E8,
+                alpha(p0, 0xB0), p1, mix(p0, 0xFFFFFFFF, 0.2f), 0xAA3A3A44, mix(acc, 0xFF000000, 0.55f), 0xFF2A1F5C};
+    }
     /** Vinyle propre à un album (clé d'album → matière), sinon celui de tous les albums. */
     static int vinylFor(Context c, Track t) {
         if (t != null) {

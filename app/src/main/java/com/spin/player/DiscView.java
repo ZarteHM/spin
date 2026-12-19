@@ -95,7 +95,14 @@ public class DiscView extends View {
     }
 
     // ---------- rendu ----------
-    static final int V_BLACK = 0, V_COLOR = 1, V_CLEAR = 2, V_MARBLE = 3, V_PICTURE = 4, V_WHITE = 5;
+    static final int V_BLACK = 0, V_COLOR = 1, V_CLEAR = 2, V_MARBLE = 3, V_PICTURE = 4, V_WHITE = 5,
+            V_LIQUID = 6, V_CINC = 7, V_SPLATTER = 8, V_SMOKE = 9, V_ZOETROPE = 10, V_GALAXY = 11;
+
+    /** Matières transparentes : on voit le verre au travers. */
+    private static boolean clear(int st) { return st == V_CLEAR || st == V_SMOKE || st == V_LIQUID; }
+
+    /** Matières dessinées dans une texture qui tourne avec le disque. */
+    private static boolean textured(int st) { return st == V_MARBLE || st == V_CINC || st == V_SPLATTER || st == V_SMOKE || st == V_GALAXY; }
     /** Couches fixes (la lumière ne tourne pas) : sous la partie qui tourne, et par-dessus. */
     private Bitmap under, over, marble;
     private String layerKey, marbleKey;
@@ -112,6 +119,13 @@ public class DiscView extends View {
                 return Style.mix(acc, 0xFF000000, 0.5f) | 0xFF000000;
             }
             case V_CLEAR: return Style.alpha(acc, 0x2A);
+            case V_LIQUID: return Style.alpha(acc, 0x1E);
+            case V_SMOKE: return 0x3A2A2A32;
+            case V_ZOETROPE: {
+                float[] h = new float[3];
+                android.graphics.Color.colorToHSV(acc, h);
+                return h[1] < 0.1f ? 0xFF16161A : Style.mix(acc, 0xFF000000, 0.62f) | 0xFF000000;
+            }
             case V_MARBLE: return Style.mix(acc, 0xFF000000, 0.3f) | 0xFF000000;
             case V_WHITE: return 0xFFE4E4E8;
             default: return 0xFF121215;
@@ -133,7 +147,9 @@ public class DiscView extends View {
         int S = (int) Math.ceil(2 * (D * 1.12f + 14 * d));
         float o = S / 2f;
         java.util.Random rnd = new java.util.Random(sd);
-        boolean light = style == V_CLEAR || style == V_COLOR || style == V_MARBLE;
+        boolean light = style != V_BLACK && style != V_PICTURE;
+        boolean clr = clear(style);
+        int tintAcc = style == V_SMOKE ? 0xFF6A6A78 : acc;
 
         // dessous : ombre portée et couleur de la galette
         under = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
@@ -141,20 +157,20 @@ public class DiscView extends View {
         Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
         // la lumière vient d'en haut à droite : l'ombre tombe en bas à gauche
         float sx = -7 * d, sy = 10 * d;
-        q.setShader(new RadialGradient(o + sx, o + sy, D * 1.1f, new int[]{style == V_CLEAR ? 0x18000000 : 0xB0000000,
-                style == V_CLEAR ? 0x26000000 : 0x90000000, 0}, new float[]{0f, 0.88f, 1f}, Shader.TileMode.CLAMP));
+        q.setShader(new RadialGradient(o + sx, o + sy, D * 1.1f, new int[]{clr ? 0x18000000 : 0xB0000000,
+                clr ? 0x26000000 : 0x90000000, 0}, new float[]{0f, 0.88f, 1f}, Shader.TileMode.CLAMP));
         uc.drawCircle(o + sx, o + sy, D * 1.1f, q);
         q.setShader(null);
-        if (style == V_CLEAR) {
+        if (clr) {
             // lumière colorée qui traverse le disque et se pose sur le verre, décalée en bas à gauche
-            int tint = acc | 0xFF000000;
+            int tint = tintAcc | 0xFF000000;
             float tx = o - D * 0.12f, ty = o + D * 0.16f;
             q.setShader(new RadialGradient(tx, ty, D * 1.05f, new int[]{Style.alpha(tint, 0x46), Style.alpha(tint, 0x30), 0},
                     new float[]{0f, 0.8f, 1f}, Shader.TileMode.CLAMP));
             uc.drawCircle(tx, ty, D * 1.05f, q);
             q.setShader(null);
         }
-        if (style != V_MARBLE && style != V_PICTURE) {
+        if (!textured(style) && style != V_PICTURE) {
             int base = vinylColor(style, acc);
             q.setShader(new RadialGradient(o, o - D * 0.2f, D * 1.25f, Style.mix(base, 0xFFFFFFFF, light ? 0.08f : 0.035f),
                     Style.mix(base, 0xFF000000, 0.25f) & 0xFFFFFFFF | (base & 0xFF000000), Shader.TileMode.CLAMP));
@@ -173,7 +189,7 @@ public class DiscView extends View {
         for (float r = rOut; r > rIn; r -= 1f) {
             float x = r / d;
             float v = 0.5f + 0.3f * (float) Math.sin(x * 0.9f + ph1) * (float) Math.sin(x * 0.13f + ph2) + 0.2f * rnd.nextFloat();
-            float gk = style == V_CLEAR ? 0.35f : 1f; // translucide : des sillons à peine marqués, on voit au travers
+            float gk = clr ? 0.35f : 1f; // translucide : des sillons à peine marqués, on voit au travers
             if (v > 0.55f) q.setColor(Style.alpha(0xFFFFFF, Math.round((v - 0.55f) * (light ? 60 : 44) * gk)));
             else q.setColor(Style.alpha(0x000000, Math.round((0.55f - v) * 90 * gk)));
             oc.drawCircle(o, o, r, q);
@@ -208,9 +224,9 @@ public class DiscView extends View {
         q.setShader(new android.graphics.ComposeShader(mask, sweep, android.graphics.PorterDuff.Mode.SRC_IN));
         oc.drawCircle(o, o, D, q);
         q.setShader(null);
-        if (style == V_CLEAR) {
+        if (clr) {
             // diffusion : la matière s'éclaire du côté de la lumière (en haut à droite), dans la couleur du disque
-            int tint = acc | 0xFF000000;
+            int tint = tintAcc | 0xFF000000;
             float lx = o + D * 0.55f, ly = o - D * 0.55f;
             q.setStyle(Paint.Style.FILL);
             Shader glow = new RadialGradient(lx, ly, D * 1.15f,
@@ -238,6 +254,306 @@ public class DiscView extends View {
         q.setStrokeWidth(1f * d);
         q.setColor(0x26000000);
         oc.drawCircle(o, o, rOut + 1.5f * d, q);
+    }
+
+    // ---------- matières en texture ----------
+    private Bitmap tex;
+    private String texKey;
+
+    /** Texture de la matière (calculée une fois par album et par matière). */
+    private Bitmap texture(int style, int acc) {
+        if (style == V_MARBLE) { buildMarble(acc); return marble; }
+        int p0 = Style.paletteColor(0, acc), p1 = Style.paletteColor(1, Style.mix(acc, 0xFFFFFFFF, 0.5f)),
+                p2 = Style.paletteColor(2, Style.mix(acc, 0xFF000000, 0.4f));
+        String key = style + "/" + p0 + "/" + p1 + "/" + p2 + "/" + seed();
+        if (key.equals(texKey) && tex != null) return tex;
+        texKey = key;
+        java.util.Random r = new java.util.Random(seed() * 31 + style);
+        float[] g = new float[64 * 64];
+        for (int i = 0; i < g.length; i++) g[i] = r.nextFloat();
+        switch (style) {
+            case V_CINC: tex = colorInColor(g, p0, p1); break;
+            case V_SPLATTER: tex = splatter(r, p0, p1, p2); break;
+            case V_SMOKE: tex = smoke(g); break;
+            default: tex = galaxy(g, r, p0, p1, p2); break;
+        }
+        return tex;
+    }
+
+    private static float fbm(float[] g, float x, float y, int oct) {
+        float f = 0, amp = 0.5f;
+        for (int o = 0; o < oct; o++) { f += amp * noise(g, x, y); x *= 2.03f; y *= 2.03f; amp *= 0.5f; }
+        return f;
+    }
+
+    private static float smooth(float a, float b, float x) {
+        float t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+        return t * t * (3 - 2 * t);
+    }
+
+    /** Couleur dans la couleur : une galette, et au centre une seconde couleur aux bords qui ondulent. */
+    private static Bitmap colorInColor(float[] g, int p0, int p1) {
+        int n = 320, h = n / 2;
+        int[] px = new int[n * n];
+        int outer = Style.mix(p0, 0xFF000000, 0.18f), inner = Style.mix(p1, 0xFFFFFFFF, 0.05f);
+        if (Math.abs(lum(outer) - lum(inner)) < 0.12f) inner = lum(outer) > 0.5f ? Style.mix(inner, 0xFF000000, 0.55f) : Style.mix(inner, 0xFFFFFFFF, 0.55f);
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++) {
+                float dx = (x - h) / (float) h, dy = (y - h) / (float) h;
+                float rr = (float) Math.sqrt(dx * dx + dy * dy), th = (float) Math.atan2(dy, dx);
+                float edge = 0.66f + 0.07f * (fbm(g, (float) Math.cos(th) * 2 + 9, (float) Math.sin(th) * 2 + 9, 3) - 0.5f) * 2
+                        + 0.03f * (fbm(g, x * 0.03f, y * 0.03f, 3) - 0.5f) * 2;
+                float t = smooth(edge - 0.035f, edge + 0.035f, rr);
+                int col = Style.mix(inner, outer, t);
+                // un léger voile clair au cœur de la couleur intérieure
+                col = Style.mix(col, 0xFFFFFFFF, 0.06f * (1 - t) * (1 - rr));
+                px[y * n + x] = col | 0xFF000000;
+            }
+        return Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888);
+    }
+
+    private static float lum(int c) {
+        return (0.299f * ((c >> 16) & 255) + 0.587f * ((c >> 8) & 255) + 0.114f * (c & 255)) / 255f;
+    }
+
+    /** Éclaboussures : des taches de peinture et leurs gouttelettes sur une galette de couleur. */
+    private static Bitmap splatter(java.util.Random r, int p0, int p1, int p2) {
+        int n = 512;
+        Bitmap b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        int base = Style.mix(p0, 0xFF000000, 0.22f) | 0xFF000000;
+        c.drawColor(base);
+        boolean dark = lum(base) < 0.5f;
+        int[] paints = {p1 | 0xFF000000, p2 | 0xFF000000, dark ? 0xFFF2F2F4 : 0xFF141418};
+        // une couleur trop proche du fond ressort mal : on l'éclaircit ou on l'assombrit
+        for (int i = 0; i < paints.length; i++)
+            if (Math.abs(lum(paints[i]) - lum(base)) < 0.15f) paints[i] = dark ? Style.mix(paints[i], 0xFFFFFFFF, 0.5f) : Style.mix(paints[i], 0xFF000000, 0.5f);
+        Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
+        android.graphics.Path path = new android.graphics.Path();
+        for (int k = 0; k < 3; k++) {
+            q.setColor(paints[k]);
+            int splats = 4 + r.nextInt(3);
+            for (int s = 0; s < splats; s++) {
+                float cx = n * (0.12f + 0.76f * r.nextFloat()), cy = n * (0.12f + 0.76f * r.nextFloat());
+                float rad = n * (0.025f + 0.05f * r.nextFloat());
+                // la tache : un contour irrégulier
+                path.reset();
+                int pts = 22;
+                float[] w = new float[5];
+                for (int i = 0; i < 5; i++) w[i] = r.nextFloat() * 6.28f;
+                for (int i = 0; i <= pts; i++) {
+                    double a = i * 2 * Math.PI / pts;
+                    float rr = rad * (1 + 0.28f * (float) Math.sin(a * 3 + w[0]) + 0.18f * (float) Math.sin(a * 5 + w[1]) + 0.12f * (float) Math.sin(a * 8 + w[2]));
+                    float x = cx + (float) Math.cos(a) * rr, y = cy + (float) Math.sin(a) * rr;
+                    if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
+                }
+                path.close();
+                c.drawPath(path, q);
+                // projections : traînées fines et gouttes autour
+                int drops = 10 + r.nextInt(14);
+                for (int i = 0; i < drops; i++) {
+                    double a = r.nextFloat() * 2 * Math.PI;
+                    float dist = rad * (1.2f + 2.6f * r.nextFloat() * r.nextFloat());
+                    float dr = rad * (0.05f + 0.18f * r.nextFloat()) * (1.6f - dist / (rad * 4));
+                    float x = cx + (float) Math.cos(a) * dist, y = cy + (float) Math.sin(a) * dist;
+                    if (r.nextFloat() < 0.35f) {
+                        q.setStrokeWidth(Math.max(1.5f, dr * 0.9f));
+                        q.setStyle(Paint.Style.STROKE);
+                        q.setStrokeCap(Paint.Cap.ROUND);
+                        c.drawLine(cx + (float) Math.cos(a) * rad * 0.8f, cy + (float) Math.sin(a) * rad * 0.8f, x, y, q);
+                        q.setStyle(Paint.Style.FILL);
+                    }
+                    c.drawCircle(x, y, Math.max(1.2f, dr), q);
+                }
+            }
+            // poussière de peinture fine sur toute la surface
+            for (int i = 0; i < 160; i++) c.drawCircle(r.nextFloat() * n, r.nextFloat() * n, 0.8f + 1.6f * r.nextFloat(), q);
+        }
+        return b;
+    }
+
+    /** Fumé : des volutes grises dans une galette transparente. */
+    private static Bitmap smoke(float[] g) {
+        int n = 320;
+        int[] px = new int[n * n];
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++) {
+                float u = x * 0.012f, v = y * 0.012f;
+                // déformation du domaine : des volutes plutôt que des taches
+                float wx = fbm(g, u + 3.1f, v + 1.7f, 4), wy = fbm(g, u + 8.3f, v + 2.8f, 4);
+                float f = fbm(g, u + 2.4f * wx, v + 2.4f * wy, 5);
+                float dens = smooth(0.32f, 0.72f, f);
+                float wisp = smooth(0.55f, 0.75f, fbm(g, u * 2 + 5 * wy, v * 2 + 5 * wx, 3));
+                int col = Style.mix(0xFF101014, 0xFF9A9AA6, wisp * 0.55f);
+                int a = Math.round(40 + 175 * dens);
+                px[y * n + x] = (a << 24) | (col & 0xFFFFFF);
+            }
+        return Bitmap.createBitmap(px, n, n, Bitmap.Config.ARGB_8888);
+    }
+
+    /** Galaxie : une nébuleuse en spirale aux couleurs de la pochette, et des étoiles. */
+    private static Bitmap galaxy(float[] g, java.util.Random r, int p0, int p1, int p2) {
+        int n = 384, h = n / 2;
+        int[] px = new int[n * n];
+        int deep = 0xFF07070E;
+        int c1 = Style.mix(p0, 0xFFFFFFFF, lum(p0) < 0.2f ? 0.35f : 0.05f), c2 = Style.mix(p1, 0xFFFFFFFF, lum(p1) < 0.2f ? 0.45f : 0.1f);
+        int c3 = Style.mix(p2, 0xFF5A3CFF, 0.55f);
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++) {
+                float dx = (x - h) / (float) h, dy = (y - h) / (float) h;
+                float rr = (float) Math.sqrt(dx * dx + dy * dy) + 1e-4f, th = (float) Math.atan2(dy, dx);
+                float arm = 0.5f + 0.5f * (float) Math.cos(2 * th - 5.2f * Math.log(rr) + 3 * fbm(g, x * 0.02f, y * 0.02f, 3));
+                float neb = fbm(g, x * 0.018f + 4, y * 0.018f + 7, 5);
+                float k = smooth(0.25f, 0.95f, arm) * smooth(0.3f, 0.75f, neb) * (1 - smooth(0.75f, 1.02f, rr));
+                float tone = smooth(0.36f, 0.64f, fbm(g, x * 0.012f + 11, y * 0.012f + 3, 3));
+                int neb1 = tone < 0.5f ? Style.mix(c3, c1, tone * 2) : Style.mix(c1, c2, (tone - 0.5f) * 2);
+                // un voile violet profond entre les bras, puis la nébuleuse
+                int col = Style.mix(deep, Style.mix(c3, 0xFF000000, 0.55f), 0.55f * smooth(0.2f, 0.7f, neb) * (1 - smooth(0.7f, 1f, rr)));
+                col = Style.mix(col, neb1, Math.min(1, k * 1.35f));
+                // le bulbe : un cœur lumineux
+                col = Style.mix(col, Style.mix(c2, 0xFFFFFFFF, 0.6f), 0.5f * (1 - smooth(0f, 0.6f, rr)) * smooth(0.3f, 0.6f, neb));
+                px[y * n + x] = col | 0xFF000000;
+            }
+        Bitmap b = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888); // modifiable : on y dessine les étoiles
+        b.setPixels(px, 0, n, 0, 0, n, n);
+        Canvas c = new Canvas(b);
+        Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
+        for (int i = 0; i < 420; i++) {
+            float sz = r.nextFloat();
+            q.setColor(Style.alpha(0xFFFFFF, (int) (70 + 185 * r.nextFloat())));
+            c.drawCircle(r.nextFloat() * n, r.nextFloat() * n, 0.35f + sz * sz * 1.3f, q);
+        }
+        // quelques étoiles brillantes avec un halo
+        for (int i = 0; i < 9; i++) {
+            float x = r.nextFloat() * n, y = r.nextFloat() * n;
+            q.setShader(new RadialGradient(x, y, 7, 0xCCFFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+            c.drawCircle(x, y, 7, q);
+            q.setShader(null);
+            q.setColor(0xFFFFFFFF);
+            c.drawCircle(x, y, 1.4f, q);
+        }
+        return b;
+    }
+
+    // ---------- liquide : une chambre de liquide pailleté qui traîne derrière le disque ----------
+    private float[][] flakes;
+    private double liqPos, liqVel, lastAngleDeg = Double.NaN;
+
+    private void drawLiquid(Canvas c, float cx, float cy, float D, float L, int acc, float angle) {
+        if (flakes == null) {
+            java.util.Random r = new java.util.Random(5);
+            flakes = new float[150][];
+            for (int i = 0; i < flakes.length; i++)
+                flakes[i] = new float[]{r.nextFloat(), r.nextFloat() * 360, 0.6f + r.nextFloat() * 1.6f, r.nextFloat() * 6.28f, r.nextFloat() * 0.6f - 0.3f, r.nextInt(3)};
+        }
+        // le liquide suit la rotation avec retard, puis continue un peu quand le disque s'arrête
+        if (!Double.isNaN(lastAngleDeg)) {
+            double da = angle - lastAngleDeg;
+            if (da > 180) da -= 360;
+            if (da < -180) da += 360;
+            liqVel += (da - liqVel) * 0.035;
+            liqPos += liqVel;
+        }
+        lastAngleDeg = angle;
+        float rA = L * 1.16f, rB = D * 0.84f;
+        int liq = Style.paletteColor(0, acc);
+        int liq2 = Style.paletteColor(1, Style.mix(acc, 0xFFFFFFFF, 0.4f));
+        // le liquide
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(rB - rA);
+        float mid = (rA + rB) / 2;
+        Shader sw = new SweepGradient(cx, cy, new int[]{Style.alpha(liq, 0xA8), Style.alpha(Style.mix(liq, liq2, 0.6f), 0xA0), Style.alpha(liq, 0xA8),
+                Style.alpha(Style.mix(liq, 0xFF000000, 0.3f), 0xB0), Style.alpha(liq, 0xA8)}, null);
+        Matrix mm = new Matrix();
+        mm.setRotate((float) liqPos, cx, cy);
+        sw.setLocalMatrix(mm);
+        p.setShader(sw);
+        c.drawCircle(cx, cy, mid, p);
+        p.setShader(null);
+        // paillettes : elles scintillent quand elles passent dans la lumière (en haut à droite)
+        p.setStyle(Paint.Style.FILL);
+        int[] fc = {0xFFFFFFFF, Style.mix(liq2, 0xFFFFFFFF, 0.5f), 0xFFFFE08A};
+        for (float[] f : flakes) {
+            double a = Math.toRadians(f[1] + liqPos * (0.85f + f[4] * 0.3f));
+            float rr = rA + (rB - rA) * (0.08f + 0.84f * f[0]) + (float) Math.sin(a * 3 + f[3]) * 2 * d;
+            float x = cx + (float) Math.cos(a) * rr, y = cy + (float) Math.sin(a) * rr;
+            float lit = 0.5f + 0.5f * (float) Math.cos(a + Math.PI / 4 + f[3] * 0.3f);
+            float tw = 0.35f + 0.65f * (0.5f + 0.5f * (float) Math.sin(f[3] + liqPos * 0.15f));
+            p.setColor(Style.alpha(fc[(int) f[5]], Math.round(60 + 195 * lit * tw)));
+            c.drawCircle(x, y, f[2] * d * (0.7f + 0.6f * lit), p);
+        }
+        // une bulle d'air qui dérive avec le liquide
+        double ba = Math.toRadians(liqPos * 0.9 + 40);
+        float br = mid + (rB - rA) * 0.2f;
+        float bx = cx + (float) Math.cos(ba) * br, by = cy + (float) Math.sin(ba) * br;
+        p.setColor(0x30FFFFFF);
+        c.drawCircle(bx, by, 7 * d, p);
+        p.setColor(0x90FFFFFF);
+        c.drawCircle(bx + 2 * d, by - 2 * d, 2 * d, p);
+        // parois de la chambre
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.6f * d);
+        p.setColor(0x50FFFFFF);
+        c.drawCircle(cx, cy, rA, p);
+        c.drawCircle(cx, cy, rB, p);
+        p.setStrokeWidth(3f * d);
+        p.setColor(0x22000000);
+        c.drawCircle(cx, cy, rB + 2.2f * d, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    // ---------- zootrope : sous la lumière stroboscopique, les dessins s'animent ----------
+    private double zooDeg;
+
+    private void drawZoetrope(Canvas c, float cx, float cy, float D, float L, int acc, float angle, float dAngle) {
+        zooDeg += dAngle;
+        final int N = 12;
+        // le stroboscope « fige » les positions : à chaque cran, chaque case montre l'image suivante
+        int step = (int) Math.floor(zooDeg / (360.0 / N));
+        int ink = Style.paletteColor(1, Style.mix(acc, 0xFFFFFFFF, 0.6f));
+        if (lum(ink) < 0.35f) ink = Style.mix(ink, 0xFFFFFFFF, 0.6f);
+        int ink2 = 0xFFF4F4F6;
+        p.setStyle(Paint.Style.FILL);
+        // anneau extérieur : une balle qui rebondit
+        float rz = D * 0.8f, cell = D * 0.19f;
+        for (int j = 0; j < N; j++) {
+            int f = Math.floorMod(j + step, N);
+            float ph = f / (float) N;
+            float hgt = (float) Math.abs(Math.sin(Math.PI * ph));
+            float squash = hgt < 0.15f ? 1 + (0.15f - hgt) * 2.4f : 1;
+            c.save();
+            c.rotate(j * 360f / N, cx, cy);
+            float gx = cx, gy = cy - rz + cell * 0.55f;   // le sol, vers le centre
+            p.setColor(Style.alpha(ink2, 0x55));
+            c.drawRect(gx - cell * 0.32f, gy, gx + cell * 0.32f, gy + 2f * d, p);
+            float br = cell * 0.2f;
+            float by = gy - br / squash - hgt * cell * 0.75f;
+            p.setColor(ink);
+            c.drawOval(gx - br * squash, by - br / squash, gx + br * squash, by + br / squash, p);
+            c.restore();
+        }
+        // anneau intérieur : une fleur qui tourne et respire
+        final int N2 = 12;
+        float rf = D * 0.6f, fs = D * 0.085f;
+        for (int j = 0; j < N2; j++) {
+            int f = Math.floorMod(j + step, N2);
+            float ph = f / (float) N2;
+            c.save();
+            c.rotate(j * 360f / N2 + 15, cx, cy);
+            float fx = cx, fy = cy - rf;
+            c.rotate(ph * 72, fx, fy);
+            float pet = fs * (0.7f + 0.3f * (float) Math.sin(ph * 2 * Math.PI));
+            p.setColor(Style.alpha(ink2, 0xE0));
+            for (int k = 0; k < 5; k++) {
+                c.save();
+                c.rotate(k * 72, fx, fy);
+                c.drawOval(fx - pet * 0.22f, fy - pet, fx + pet * 0.22f, fy, p);
+                c.restore();
+            }
+            p.setColor(ink);
+            c.drawCircle(fx, fy, pet * 0.22f, p);
+            c.restore();
+        }
     }
 
     /** Marbre procédural : volutes entre l'accent, une teinte claire et une teinte sombre. */
@@ -335,7 +651,7 @@ public class DiscView extends View {
         p.setStyle(Paint.Style.FILL);
     }
 
-    private double rot, lastPos;
+    private double rot, lastPos, rotDelta;
     private Tape lastTape;
 
     /** Animation du cœur quand on aime le morceau. */
@@ -368,7 +684,8 @@ public class DiscView extends View {
         // rotation continue : on additionne les avancées, pour ne pas sursauter au changement de morceau
         Tape tp = engine.tape();
         double dpos = pos - lastPos;
-        if (tp == lastTape && (scrub || flinging || Math.abs(dpos) < AudioEngine.SR * 0.5)) rot += dpos / AudioEngine.SR * RAD_PER_SEC;
+        rotDelta = 0;
+        if (tp == lastTape && (scrub || flinging || Math.abs(dpos) < AudioEngine.SR * 0.5)) { rotDelta = dpos / AudioEngine.SR * RAD_PER_SEC; rot += rotDelta; }
         lastTape = tp;
         lastPos = pos;
         rot %= Math.PI * 2;
@@ -409,12 +726,10 @@ public class DiscView extends View {
         }
 
         c.drawBitmap(under, cx - under.getWidth() / 2f, cy - under.getHeight() / 2f, bp);
-        if (style == V_MARBLE) {
-            buildMarble(layerAcc);
-            drawBitmapCircle(c, marble, cx, cy, D, angle);
-        } else if (style == V_PICTURE) {
-            drawBitmapCircle(c, cov, cx, cy, D, angle);
-        }
+        if (textured(style)) drawBitmapCircle(c, texture(style, layerAcc), cx, cy, D, angle);
+        else if (style == V_PICTURE) drawBitmapCircle(c, cov, cx, cy, D, angle);
+        else if (style == V_LIQUID) drawLiquid(c, cx, cy, D, L, layerAcc, angle);
+        else if (style == V_ZOETROPE) drawZoetrope(c, cx, cy, D, L, layerAcc, angle, (float) Math.toDegrees(rotDelta));
         c.drawBitmap(over, cx - over.getWidth() / 2f, cy - over.getHeight() / 2f, bp);
 
         // aimé : reflet irisé (fixe) sur toute la galette

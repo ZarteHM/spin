@@ -29,7 +29,14 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 - **Un vinyle par album** : menu ⋮ › Vinyle › « Pour cet album seulement », ou appui long sur un album dans
   la bibliothèque › « Vinyle de cet album ».
 - **Matière du vinyle** (menu ⋮ › Vinyle) : Noir, Couleur de l'album, Translucide, Marbré (motif propre à chaque
-  album) ou Picture disc (la pochette imprimée sur tout le disque).
+  album), Picture disc (la pochette imprimée sur tout le disque), Blanc, et :
+  - **Liquide pailleté** : une chambre de liquide où les paillettes traînent derrière la rotation et scintillent dans la lumière ;
+  - **Couleur dans la couleur** : une seconde couleur au centre, aux bords qui ondulent ;
+  - **Éclaboussures** : des taches de peinture et leurs gouttelettes ;
+  - **Fumé** : des volutes grises dans un vinyle transparent ;
+  - **Zootrope** : des dessins qui s'animent quand le disque tourne, comme sous un stroboscope ;
+  - **Galaxie** : une nébuleuse en spirale et des étoiles.
+  Les motifs prennent les couleurs de la pochette et restent les mêmes pour tout l'album.
 - **Le cadran** autour du disque montre l'avancement ; **le point** sur le vinyle tourne avec lui et avance
   du bord vers l'étiquette au fil du morceau, comme une tête de lecture sur le sillon.
 - Le disque repose sur une plaque de **verre sablé**.

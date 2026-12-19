@@ -821,7 +821,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         }
         int cur = Style.vinylMode(this);
         int acc = Style.targetAccent(this, player.coverAccent);
-        int[] sw = {0xFF121215, Style.mix(acc, 0xFF000000, 0.38f), Style.alpha(acc, 0x88), acc, 0, 0xFFE4E4E8};
+        int[] sw = Style.vinylSwatches(acc);
         for (int i = 0; i < Style.VINYL_NAMES.length; i++) {
             final int which = i;
             sh.swatch(sw[i], Style.VINYL_NAMES[i], i == cur, () -> { Style.setVinylMode(this, which); disc.invalidate(); });
@@ -837,7 +837,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         sh.add(R.drawable.ic_refresh, "Comme les autres albums", Style.VINYL_NAMES[Style.vinylMode(c)] + (own ? "" : "  ✓"),
                 () -> { Style.setVinylForAlbum(c, t.albumKey(), -1); if (refresh != null) refresh.invalidate(); });
         int acc = Style.accent;
-        int[] sw = {0xFF121215, Style.mix(acc, 0xFF000000, 0.38f), Style.alpha(acc, 0x88), acc, 0, 0xFFE4E4E8};
+        int[] sw = Style.vinylSwatches(acc);
         for (int i = 0; i < Style.VINYL_NAMES.length; i++) {
             final int which = i;
             sh.swatch(sw[i], Style.VINYL_NAMES[i], own && i == cur, () -> { Style.setVinylForAlbum(c, t.albumKey(), which); if (refresh != null) refresh.invalidate(); });
