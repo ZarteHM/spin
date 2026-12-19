@@ -1,0 +1,59 @@
+# Politique de confidentialité de Spin
+
+*Dernière mise à jour : 19 décembre 2026*
+
+Spin est un lecteur de musique. Il ne collecte, ne vend et ne partage **aucune donnée personnelle**.
+Il n'y a ni publicité, ni statistiques d'usage, ni outil de suivi, ni compte Spin.
+
+## Ce qui reste sur votre téléphone
+
+Votre bibliothèque, vos listes de lecture, vos titres aimés, votre historique d'écoute, vos réglages et
+les morceaux téléchargés pour l'écoute hors ligne sont enregistrés uniquement sur votre appareil, dans le
+dossier de l'application. Ils sont supprimés quand vous désinstallez Spin.
+
+## Les connexions réseau
+
+Spin ne se connecte qu'aux services que **vous** choisissez d'ajouter :
+
+- **Votre serveur Jellyfin** : l'adresse, le nom d'utilisateur et le jeton de connexion que vous saisissez
+  servent uniquement à lire votre musique sur ce serveur et à y synchroniser vos favoris.
+- **Plex** : la connexion se fait sur plex.tv (le site de Plex), puis Spin lit votre musique sur vos serveurs
+  Plex et y synchronise vos notes. Ces échanges sont soumis à la politique de confidentialité de Plex.
+
+Ces informations ne sont jamais envoyées au développeur de Spin ni à personne d'autre.
+
+## Les autorisations
+
+- **Internet** : lire la musique de vos serveurs Jellyfin ou Plex.
+- **Notifications et service de lecture** : afficher les commandes de lecture et continuer la musique
+  écran éteint.
+- **Vibreur** : retours tactiles légers sur les boutons et le disque.
+- **Fichiers** : Spin n'accède qu'aux dossiers de musique que vous choisissez vous-même, et aux fichiers
+  audio que vous ouvrez ou partagez avec lui.
+
+## Contact
+
+Pour toute question : https://github.com/ZarteHM/spin/issues
+
+---
+
+# Spin privacy policy
+
+*Last updated: December 19, 2026*
+
+Spin is a music player. It does **not collect, sell or share any personal data**. There are no ads, no
+analytics, no tracking and no Spin account.
+
+Your library, playlists, liked tracks, listening history, settings and offline downloads are stored only on
+your device and are deleted when you uninstall Spin.
+
+Spin only connects to the services **you** add: your own Jellyfin server (address, user name and access
+token are used only to play your music and sync favourites there), and Plex (sign-in happens on plex.tv,
+then Spin plays your music from your Plex servers; this is subject to Plex's own privacy policy). None of
+this is ever sent to Spin's developer or anyone else.
+
+Permissions: Internet (stream from your servers), notifications and playback service (playback controls,
+music with the screen off), vibration (light haptics). Spin only reads the music folders you pick yourself
+and the audio files you open or share with it.
+
+Contact: https://github.com/ZarteHM/spin/issues

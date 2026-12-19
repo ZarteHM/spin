@@ -1,0 +1,35 @@
+Spin turns your music into a vinyl record. The disc spins while you listen, reacts to your fingers, and takes on the colours of every album cover.
+
+🎵 ALL YOUR MUSIC
+• Music folders on your phone (MP3, FLAC, WAV, OGG, Opus, M4A…)
+• Your Jellyfin server
+• Plex
+• Audio files opened or shared from other apps
+
+💿 A REAL RECORD ON SCREEN
+• 12 finishes: black, album colour, translucent, marble, picture disc, white, glitter liquid-filled, colour-in-colour, splatter, smoke, animated zoetrope, galaxy
+• A different finish for each album if you like
+• The dial and the dot on the groove show where you are
+• Scratch it, slow it down, play it backwards
+
+🎨 LIVING COLOURS
+• The background follows the cover: "Lights" or "Fluid cover", moving with the music
+• The interface accent takes the cover's main, second or third colour
+
+🎚️ SOUND COLOUR
+Give your music some character: vinyl, worn vinyl, 78 rpm, cassette, walkman, radio, lo-fi, attic… or tune wow, flutter, saturation, hiss, crackle and turntable motor yourself.
+
+🎧 SPIN'S DJS
+Start a DJ and let it pick what's next: more of the same, discovery, memories, deep dive into an artist, or a mix.
+
+❤️ AND MORE
+• Liked tracks (synced with your Jellyfin and Plex favourites)
+• Playlists, including your servers' playlists
+• Offline downloads of Jellyfin and Plex albums and playlists
+• File quality shown (format, bit depth, sample rate, HI-RES)
+• Background playback with notification controls
+
+🔒 PRIVACY FIRST
+No ads, no tracking, no account. Spin collects no data: everything stays on your phone and your servers. Open source (MIT licence).
+
+Spin is not affiliated with Jellyfin or Plex.

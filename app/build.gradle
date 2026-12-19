@@ -1,15 +1,51 @@
 plugins { id 'com.android.application' }
 android {
     namespace 'com.spin.player'
-    compileSdk 34
+    compileSdk 36
     defaultConfig {
         applicationId "com.spin.player"
         minSdk 26
-        targetSdk 34
-        versionCode 14
-        versionName "3.6"
+        targetSdk 36
+        versionCode 15
+        versionName "3.7"
     }
-    buildTypes { release { minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'); signingConfig signingConfigs.debug } }
+    buildFeatures { buildConfig true }
+
+    // Clé d'envoi Play Store : hors du dépôt, déclarée dans ~/.gradle/gradle.properties (SPIN_UPLOAD_*)
+    signingConfigs {
+        upload {
+            if (project.hasProperty('SPIN_UPLOAD_STORE')) {
+                storeFile file(SPIN_UPLOAD_STORE)
+                storePassword SPIN_UPLOAD_PASSWORD
+                keyAlias SPIN_UPLOAD_ALIAS
+                keyPassword SPIN_UPLOAD_PASSWORD
+            }
+        }
+    }
+
+    // github : APK des releases GitHub, qui se met à jour seul (même clé que toujours)
+    // play   : AAB pour le Play Store, sans mise à jour intégrée (règle du Play Store)
+    flavorDimensions 'store'
+    productFlavors {
+        github {
+            dimension 'store'
+            buildConfigField 'boolean', 'SELF_UPDATE', 'true'
+            signingConfig signingConfigs.debug
+        }
+        play {
+            dimension 'store'
+            buildConfigField 'boolean', 'SELF_UPDATE', 'false'
+            if (project.hasProperty('SPIN_UPLOAD_STORE')) signingConfig signingConfigs.upload
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

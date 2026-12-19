@@ -45,6 +45,7 @@ final class Sheet {
     Sheet art(android.graphics.Bitmap b) { art = b; return this; }
     Sheet add(int icon, String t, Runnable r) { items.add(new Item(icon, t, null, r)); return this; }
     Sheet add(int icon, String t, String sub, Runnable r) { items.add(new Item(icon, t, sub, r)); return this; }
+    Sheet addIf(boolean show, int icon, String t, String sub, Runnable r) { return show ? add(icon, t, sub, r) : this; }
     Sheet swatch(int color, String t, boolean checked, Runnable r) {
         Item it = new Item(0, t, null, r);
         it.swatch = color;

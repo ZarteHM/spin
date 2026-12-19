@@ -1,0 +1,35 @@
+Spin transforme votre musique en vinyle. Le disque tourne pendant la lecture, se manipule au doigt, et prend les couleurs de chaque pochette.
+
+🎵 TOUTE VOTRE MUSIQUE
+• Les dossiers de musique de votre téléphone (MP3, FLAC, WAV, OGG, Opus, M4A…)
+• Votre serveur Jellyfin
+• Plex
+• Les fichiers ouverts ou partagés depuis d'autres applications
+
+💿 UN VRAI VINYLE À L'ÉCRAN
+• 12 matières : noir, couleur de l'album, translucide, marbré, picture disc, blanc, liquide pailleté, couleur dans la couleur, éclaboussures, fumé, zootrope animé, galaxie
+• Un vinyle différent pour chaque album, si vous le souhaitez
+• Le cadran et le point sur le sillon montrent où vous en êtes
+• Scratchez, ralentissez, lisez à l'envers
+
+🎨 DES COULEURS VIVANTES
+• Le fond suit la pochette : « Lumières » ou « Pochette fluide », qui ondulent au rythme du son
+• L'accent de l'interface prend la couleur principale, secondaire ou tertiaire de la pochette
+
+🎚️ LA COULEUR DU SON
+Donnez du caractère à votre musique : vinyle, vinyle usé, 78 tours, cassette, baladeur, radio, lo-fi, grenier… ou réglez vous-même pleurage, scintillement, saturation, souffle, craquements et moteur de la platine.
+
+🎧 LES DJ DE SPIN
+Lancez un DJ et laissez-le choisir la suite : dans la lignée de ce que vous écoutez, découverte, souvenirs, plongée dans un artiste ou mélange.
+
+❤️ ET AUSSI
+• Titres aimés (synchronisés avec vos favoris Jellyfin et Plex)
+• Listes de lecture, y compris celles de vos serveurs
+• Téléchargement hors ligne des albums et listes Jellyfin et Plex
+• Qualité du fichier affichée (format, bits, fréquence, HI-RES)
+• Lecture en arrière-plan avec les commandes dans la notification
+
+🔒 RESPECT DE LA VIE PRIVÉE
+Aucune publicité, aucun pistage, aucun compte à créer. Spin ne collecte aucune donnée : tout reste sur votre téléphone et vos serveurs. Code source ouvert (licence MIT).
+
+Spin n'est pas affilié à Jellyfin ni à Plex.

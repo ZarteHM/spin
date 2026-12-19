@@ -286,7 +286,11 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         setContentView(frame);
 
         if (!handleIncoming(getIntent()) && player.current() == null) openLibrary(-1);
-        autoCheckUpdates();
+        if (BuildConfig.SELF_UPDATE) autoCheckUpdates();
+        // Android 13+ : Retour passe par ce rappel (onBackPressed n'est plus appelé avec le retour prédictif)
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
         // v2.1 : les genres des fichiers déjà connus sont lus une fois
         if (getSharedPreferences("spin", MODE_PRIVATE).getInt("libVersion", 0) < 2 && !Library.folders(this).isEmpty()) rescan();
         Servers.refresh(this, false, library::indexChanged);
@@ -425,6 +429,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     private void openLibrary(int tab) {
         // bibliothèque vide : on commence par choisir un dossier
         if (tab < 0 && Library.all(this).isEmpty() && Library.folders(this).isEmpty() && !Jellyfin.connected(this) && !Plex.connected(this)) tab = LibraryPanel.T_SOURCES;
+        // les sources ne s'ouvrent que sur demande : le bouton bibliothèque revient à l'accueil
+        else if (tab < 0 && library.tab() == LibraryPanel.T_SOURCES) tab = LibraryPanel.T_HOME;
         Servers.refresh(this, false, library::indexChanged);
         if (tab >= 0 && tab != library.tab()) library.showTab(tab);
         else library.refresh();
@@ -830,7 +836,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
                 .add(R.drawable.ic_palette, "Fond", Style.BACKDROP_NAMES[Style.backdropMode(this)], this::showBackdrops)
                 .add(R.drawable.ic_album, "Vinyle", Style.VINYL_NAMES[Style.vinylMode(this)], this::showVinyls)
                 .add(R.drawable.ic_palette, "Couleur d'accent", Style.ACCENT_NAMES[Style.accentMode(this)], this::showAccents)
-                .add(R.drawable.ic_update, "Rechercher une mise à jour", null, () -> checkUpdates(true))
+                .addIf(BuildConfig.SELF_UPDATE, R.drawable.ic_update, "Rechercher une mise à jour", null, () -> checkUpdates(true))
                 .show();
     }
 
@@ -992,7 +998,10 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     private long backAt;
 
     @Override
-    public void onBackPressed() {
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() { handleBack(); }   // Android 12 et avant
+
+    private void handleBack() {
         if (library.getVisibility() == View.VISIBLE) { library.back(); return; }
         if (fxSheet.getVisibility() == View.VISIBLE) { showFx(false); return; }
         // pas de sortie par accident : il faut appuyer deux fois

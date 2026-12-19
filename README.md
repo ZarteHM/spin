@@ -111,12 +111,20 @@ changer de DJ ou de l'arrêter ; lire un album à la main l'arrête aussi.
 - Lecture en arrière-plan avec notification, écran verrouillé, boutons des écouteurs ; pause quand on
   débranche le casque ou pendant un appel.
 - La file, la position et les réglages sont retrouvés au prochain lancement.
-- Mises à jour depuis les releases GitHub, dans l'app.
+- Mises à jour depuis les releases GitHub, dans l'app (version GitHub).
+
+## Deux versions
+
+- **GitHub** : l'APK des [releases](https://github.com/ZarteHM/spin/releases), qui se met à jour depuis l'app.
+- **Play Store** (bientôt) : la même app, mises à jour par le Play Store. Les deux ne sont pas signées
+  avec la même clé : pour passer de l'une à l'autre, désinstaller Spin d'abord.
 
 ## Construire
 
 ```
-./gradlew assembleRelease
+./gradlew assembleGithubRelease   # APK GitHub
+./gradlew bundlePlayRelease       # AAB Play Store (clé d'envoi dans ~/.gradle/gradle.properties)
 ```
 
-Android 8.0 (API 26) minimum.
+Android 8.0 (API 26) minimum, cible Android 16 (API 36). Publication sur le Play Store : [PLAY_STORE.md](PLAY_STORE.md).
+Confidentialité : [PRIVACY.md](PRIVACY.md).
