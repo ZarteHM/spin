@@ -795,6 +795,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
                 .add(R.drawable.ic_server, "Sources de musique", sourcesSummary(), () -> openLibrary(LibraryPanel.T_SOURCES))
                 .add(R.drawable.ic_tune, "Couleur du son", "Vinyle, cassette, radio, lo-fi…", () -> showFx(true))
                 .add(R.drawable.ic_dj, "Lancer un DJ", player.dj >= 0 ? "En cours : " + DJ.NAMES[player.dj] : "Il choisit les morceaux pour vous", () -> library.djMenu(player.current()))
+                .add(R.drawable.ic_palette, "Fond", Style.BACKDROP_NAMES[Style.backdropMode(this)], this::showBackdrops)
                 .add(R.drawable.ic_album, "Vinyle", Style.VINYL_NAMES[Style.vinylMode(this)], this::showVinyls)
                 .add(R.drawable.ic_palette, "Couleur d'accent", Style.ACCENT_NAMES[Style.accentMode(this)], this::showAccents)
                 .add(R.drawable.ic_update, "Rechercher une mise à jour", null, () -> checkUpdates(true))
@@ -814,10 +815,21 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         Sheet sh = new Sheet(this).title("Vinyle", "La matière du disque qui tourne");
         int cur = Style.vinylMode(this);
         int acc = Style.targetAccent(this, player.coverAccent);
-        int[] sw = {0xFF121215, Style.mix(acc, 0xFF000000, 0.38f), Style.alpha(acc, 0x88), acc, 0};
+        int[] sw = {0xFF121215, Style.mix(acc, 0xFF000000, 0.38f), Style.alpha(acc, 0x88), acc, 0, 0xFFE4E4E8};
         for (int i = 0; i < Style.VINYL_NAMES.length; i++) {
             final int which = i;
             sh.swatch(sw[i], Style.VINYL_NAMES[i], i == cur, () -> { Style.setVinylMode(this, which); disc.invalidate(); });
+        }
+        sh.show();
+    }
+
+    private void showBackdrops() {
+        Sheet sh = new Sheet(this).title("Fond", "Derrière le lecteur, tiré de la pochette");
+        int cur = Style.backdropMode(this);
+        for (int i = 0; i < Style.BACKDROP_NAMES.length; i++) {
+            final int which = i;
+            sh.add(i == 0 ? R.drawable.ic_palette : R.drawable.ic_album, Style.BACKDROP_NAMES[i] + (i == cur ? "  ✓" : ""),
+                    Style.BACKDROP_DESCS[i], () -> { Style.setBackdropMode(this, which); backdrop.invalidate(); });
         }
         sh.show();
     }

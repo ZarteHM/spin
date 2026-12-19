@@ -16,7 +16,7 @@ import android.view.View;
  * pendant la lecture et respirent avec le volume du morceau ; la pochette floutée en filigrane.
  */
 public class BackdropView extends View {
-    private Bitmap cur, prev;
+    private Bitmap cur, prev, curSoft, prevSoft;
     private long changedAt;
     private final Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Paint blob = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -38,7 +38,7 @@ public class BackdropView extends View {
         if (same) return;
         prevPal = currentPal();
         pal = np.clone();
-        if (b != cur) { prev = cur; cur = b; }
+        if (b != cur) { prev = cur; prevSoft = curSoft; cur = b; curSoft = Art.softRound(b); }
         changedAt = System.currentTimeMillis();
         invalidate();
     }
@@ -91,8 +91,68 @@ public class BackdropView extends View {
         level += (target - level) * 0.15f;
         kick = Math.max(kick * 0.82f, kickNow);
 
-        // la pochette, en filigrane
         float t = fade();
+        if (Style.backdropMode(getContext()) == 1 && (cur != null || prev != null)) {
+            // pochette fluide : la pochette fondue, en plusieurs couches qui tournent lentement
+            c.drawColor(Style.mix(colorOr(currentPal()[0], 0), 0xFF000000, 0.7f));
+            if (prevSoft != null && t < 1) drawFluid(c, prevSoft, 1 - t);
+            if (curSoft != null) drawFluid(c, curSoft, t);
+        } else drawLights(c, t);
+
+        // voile : couleurs en haut, sombre en bas pour les commandes
+        if (shadeH != (int) h) {
+            shadeH = (int) h;
+            shade.setShader(new LinearGradient(0, 0, 0, h,
+                    new int[]{0x40000000, 0x60000000, 0xC0000000, 0xEE000000}, new float[]{0f, 0.45f, 0.76f, 1f}, Shader.TileMode.CLAMP));
+        }
+        c.drawRect(0, 0, w, h, shade);
+
+        if (t < 1) postInvalidateOnAnimation();
+        else {
+            prev = null;
+            prevSoft = null;
+            if (!playing) lastFrame = 0; // pendant la lecture, l'horloge du lecteur redessine (~30 images/s)
+        }
+    }
+
+    private final Paint fluid = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+    {
+        android.graphics.ColorMatrix cm = new android.graphics.ColorMatrix();
+        cm.setSaturation(1.75f);
+        fluid.setColorFilter(new android.graphics.ColorMatrixColorFilter(cm));
+    }
+
+    /** Couches : position (fractions de l'écran), taille, vitesse de rotation, rayon d'orbite, opacité. */
+    private static final float[][] LAYERS = {
+            {0.5f, 0.42f, 2.3f, 9f, 0.00f, 1.0f},
+            {0.25f, 0.25f, 1.5f, -14f, 0.10f, 0.75f},
+            {0.78f, 0.55f, 1.3f, 19f, 0.12f, 0.65f},
+            {0.45f, 0.80f, 1.2f, -24f, 0.09f, 0.55f},
+    };
+
+    private void drawFluid(Canvas c, Bitmap b, float alpha) {
+        float w = getWidth(), h = getHeight();
+        float big = Math.max(w, h);
+        src.set(0, 0, b.getWidth(), b.getHeight());
+        for (int i = 0; i < LAYERS.length; i++) {
+            float[] q = LAYERS[i];
+            double a = phase * 0.6 + i * 1.7;
+            float x = w * q[0] + big * q[4] * (float) Math.cos(a);
+            float y = h * q[1] + big * q[4] * (float) Math.sin(a * 0.8);
+            float size = big * q[2] * (1f + 0.07f * level + 0.06f * kick);
+            c.save();
+            c.translate(x, y);
+            c.rotate((float) (phase * q[3] + i * 60));
+            dst.set(-size / 2, -size / 2, size / 2, size / 2);
+            fluid.setAlpha(Math.round(255 * q[5] * alpha));
+            c.drawBitmap(b, src, dst, fluid);
+            c.restore();
+        }
+    }
+
+    private void drawLights(Canvas c, float t) {
+        float w = getWidth(), h = getHeight();
+        // la pochette, en filigrane
         if (prev != null && t < 1) drawCrop(c, prev, Math.round(55 * (1 - t)));
         if (cur != null) drawCrop(c, cur, Math.round(55 * t));
 
@@ -122,19 +182,5 @@ public class BackdropView extends View {
             c.drawCircle(x, y, r, blob);
         }
         blob.setShader(null);
-
-        // voile : couleurs en haut, sombre en bas pour les commandes
-        if (shadeH != (int) h) {
-            shadeH = (int) h;
-            shade.setShader(new LinearGradient(0, 0, 0, h,
-                    new int[]{0x40000000, 0x60000000, 0xC0000000, 0xEE000000}, new float[]{0f, 0.45f, 0.76f, 1f}, Shader.TileMode.CLAMP));
-        }
-        c.drawRect(0, 0, w, h, shade);
-
-        if (t < 1) postInvalidateOnAnimation();
-        else {
-            prev = null;
-            if (!playing) lastFrame = 0; // pendant la lecture, l'horloge du lecteur redessine (~30 images/s)
-        }
     }
 }

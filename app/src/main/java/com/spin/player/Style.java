@@ -28,8 +28,8 @@ final class Style {
 
     /** Accents proposés ; le premier (0) = « d'après la pochette ». */
     static final String[] ACCENT_NAMES = {"Pochette · couleur principale", "Menthe", "Corail", "Ambre", "Lilas", "Azur", "Rose",
-            "Pochette · couleur secondaire", "Pochette · couleur tertiaire"};
-    static final int[] ACCENTS = {0, MINT, 0xFFFF7A59, 0xFFFFC145, 0xFFB79CFF, 0xFF5CC8FF, 0xFFFF6FA8, 0, 0};
+            "Pochette · couleur secondaire", "Pochette · couleur tertiaire", "Blanc", "Noir"};
+    static final int[] ACCENTS = {0, MINT, 0xFFFF7A59, 0xFFFFC145, 0xFFB79CFF, 0xFF5CC8FF, 0xFFFF6FA8, 0, 0, 0xFFF0F0F3, 0xFF4A4A54};
     /** Les trois couleurs de la pochette en cours (principale, secondaire, tertiaire), ou null. */
     static volatile int[] coverPalette;
 
@@ -47,7 +47,12 @@ final class Style {
     static Typeface regular() { return Typeface.create("sans-serif", Typeface.NORMAL); }
     static Typeface black() { return Typeface.create("sans-serif-black", Typeface.NORMAL); }
 
-    static final String[] VINYL_NAMES = {"Noir", "Couleur de l'album", "Translucide", "Marbré", "Picture disc"};
+    static final String[] VINYL_NAMES = {"Noir", "Couleur de l'album", "Translucide", "Marbré", "Picture disc", "Blanc"};
+    static final String[] BACKDROP_NAMES = {"Lumières", "Pochette fluide"};
+    static final String[] BACKDROP_DESCS = {"Les trois couleurs de la pochette en lumières qui dérivent",
+            "La pochette fondue en couleurs liquides qui tournent lentement"};
+    static int backdropMode(Context c) { return c.getSharedPreferences("spin", Context.MODE_PRIVATE).getInt("backdrop", 0); }
+    static void setBackdropMode(Context c, int m) { c.getSharedPreferences("spin", Context.MODE_PRIVATE).edit().putInt("backdrop", m).apply(); }
     static int vinylMode(Context c) { return c.getSharedPreferences("spin", Context.MODE_PRIVATE).getInt("vinyl", 0); }
     static void setVinylMode(Context c, int m) { c.getSharedPreferences("spin", Context.MODE_PRIVATE).edit().putInt("vinyl", m).apply(); }
 
@@ -57,10 +62,10 @@ final class Style {
     /** Couleur fixe choisie, ou celle tirée de la pochette. */
     static int targetAccent(Context c, int fromCover) {
         int m = accentMode(c);
-        if (m == 7) return paletteColor(1, fromCover != 0 ? fromCover : MINT);
-        if (m == 8) return paletteColor(2, fromCover != 0 ? fromCover : MINT);
+        if (m == 7) return Art.readable(paletteColor(1, fromCover != 0 ? fromCover : MINT));
+        if (m == 8) return Art.readable(paletteColor(2, fromCover != 0 ? fromCover : MINT));
         if (m > 0 && m < ACCENTS.length) return ACCENTS[m];
-        return fromCover != 0 ? fromCover : MINT;
+        return fromCover != 0 ? Art.readable(fromCover) : MINT;
     }
 
     static int alpha(int color, int a) { return (color & 0x00FFFFFF) | (a << 24); }

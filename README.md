@@ -40,6 +40,9 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 - **L'onde** du morceau entier, sous le titre : touchez ou glissez dessus pour vous y placer.
 - **Le fond** : trois lumières aux couleurs dominantes de la pochette (noir, blanc et gris compris), qui
   dérivent pendant la lecture, respirent avec le volume et vibrent légèrement sur les attaques.
+- **Fond au choix** (menu ⋮ › Fond) : « Lumières » (ci-dessus) ou « Pochette fluide » : la pochette fondue en
+  couleurs liquides, en plusieurs couches qui tournent lentement et réagissent au son.
+- Accents fixes : Menthe, Corail, Ambre, Lilas, Azur, Rose, Blanc, Noir. Vinyle Blanc en plus des autres matières.
 - **Translucide** : éclairé d'en haut à droite, le disque diffuse la lumière dans sa couleur et la projette sur le verre. **La couleur d'accent** (boutons, onde, cadran) est la couleur principale,
   secondaire ou tertiaire de la pochette, ou une couleur fixe (Menthe, Corail, Ambre, Lilas, Azur, Rose).
   Les vinyles colorés et marbrés prennent aussi les couleurs de la pochette.

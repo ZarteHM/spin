@@ -95,7 +95,7 @@ public class DiscView extends View {
     }
 
     // ---------- rendu ----------
-    static final int V_BLACK = 0, V_COLOR = 1, V_CLEAR = 2, V_MARBLE = 3, V_PICTURE = 4;
+    static final int V_BLACK = 0, V_COLOR = 1, V_CLEAR = 2, V_MARBLE = 3, V_PICTURE = 4, V_WHITE = 5;
     /** Couches fixes (la lumière ne tourne pas) : sous la partie qui tourne, et par-dessus. */
     private Bitmap under, over, marble;
     private String layerKey, marbleKey;
@@ -113,6 +113,7 @@ public class DiscView extends View {
             }
             case V_CLEAR: return Style.alpha(acc, 0x2A);
             case V_MARBLE: return Style.mix(acc, 0xFF000000, 0.3f) | 0xFF000000;
+            case V_WHITE: return 0xFFE4E4E8;
             default: return 0xFF121215;
         }
     }

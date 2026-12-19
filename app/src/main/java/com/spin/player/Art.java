@@ -106,43 +106,83 @@ final class Art {
         Bitmap s = Bitmap.createScaledBitmap(src.copy(Bitmap.Config.ARGB_8888, false), 40, 40, true);
         int[] px = new int[40 * 40];
         s.getPixels(px, 0, 40, 0, 0, 40, 40);
-        float[] weight = new float[24];
-        float[][] sum = new float[24][3];
+        // 24 teintes, puis trois neutres : noir (24), blanc (25), gris (26)
+        float[] weight = new float[27];
+        float[][] sum = new float[27][3];
         float[] hsv = new float[3];
         for (int c : px) {
             Color.colorToHSV(c, hsv);
-            if (hsv[2] < 0.14f || hsv[1] < 0.14f) continue;
-            float wgt = hsv[1] * (0.35f + hsv[2]);
-            int b = Math.min(23, (int) (hsv[0] / 15f));
+            int b;
+            float wgt;
+            if (hsv[2] < 0.16f) { b = 24; wgt = 0.6f; }
+            else if (hsv[1] < 0.14f) { b = hsv[2] > 0.78f ? 25 : 26; wgt = 0.6f; }
+            else {
+                b = Math.min(23, (int) (hsv[0] / 15f));
+                wgt = hsv[1] * (0.35f + hsv[2]);
+            }
             weight[b] += wgt;
             sum[b][0] += hsv[0] * wgt; sum[b][1] += hsv[1] * wgt; sum[b][2] += hsv[2] * wgt;
         }
         int[] out = new int[3];
         int n = 0;
-        boolean[] used = new boolean[24];
+        boolean[] used = new boolean[27];
         float first = 0;
         while (n < 3) {
             int best = -1;
             float bw = 0;
-            for (int i = 0; i < 24; i++) {
+            for (int i = 0; i < 27; i++) {
                 if (used[i]) continue;
-                float wv = weight[i] + 0.5f * (weight[(i + 23) % 24] + weight[(i + 1) % 24]);
+                float wv = i < 24 ? weight[i] + 0.5f * (weight[(i + 23) % 24] + weight[(i + 1) % 24]) : weight[i];
                 if (wv > bw) { bw = wv; best = i; }
             }
             // une couleur trop discrète ne compte pas (moins de 6 % de la principale)
             if (best < 0 || weight[best] < 1.5f || (n > 0 && bw < first * 0.06f)) break;
             if (n == 0) first = bw;
-            // les teintes voisines (±30°) appartiennent à la même couleur
-            for (int k = -2; k <= 2; k++) used[(best + k + 24) % 24] = true;
-            float hue = sum[best][0] / weight[best], sat = sum[best][1] / weight[best];
-            out[n++] = tone(hue, sat);
+            if (best < 24) {
+                // les teintes voisines (±30°) appartiennent à la même couleur
+                for (int k = -2; k <= 2; k++) used[(best + k + 24) % 24] = true;
+                out[n++] = tone(sum[best][0] / weight[best], sum[best][1] / weight[best]);
+            } else {
+                used[best] = true;
+                out[n++] = best == 24 ? BLACK : best == 25 ? WHITE : GRAY;
+            }
         }
         if (n == 0) return null;
         // pochette presque d'une seule couleur : variations autour de la principale
         float[] h0 = new float[3];
         Color.colorToHSV(out[0], h0);
-        if (n < 2) out[1] = tone((h0[0] + 28) % 360, h0[1] * 0.8f);
-        if (n < 3) out[2] = tone((h0[0] + 332) % 360, h0[1] * 0.9f);
+        if (n < 2) out[1] = h0[1] < 0.1f ? (out[0] == WHITE ? GRAY : WHITE) : tone((h0[0] + 28) % 360, h0[1] * 0.8f);
+        if (n < 3) out[2] = h0[1] < 0.1f ? (out[0] == BLACK ? GRAY : BLACK) : tone((h0[0] + 332) % 360, h0[1] * 0.9f);
+        return out;
+    }
+
+    /** Les neutres de la palette. */
+    static final int BLACK = 0xFF16161A, WHITE = 0xFFECECEF, GRAY = 0xFF8E8E98;
+
+    /** Couleur utilisable comme accent sur fond sombre : le noir devient un gris clair. */
+    static int readable(int c) {
+        float[] h = new float[3];
+        Color.colorToHSV(c, h);
+        return h[2] < 0.35f ? Style.mix(c, 0xFFFFFFFF, 0.6f) : c;
+    }
+
+    /** Pour le fond fluide : la pochette floutée, ronde, aux bords fondus. */
+    static Bitmap softRound(Bitmap blurred) {
+        if (blurred == null) return null;
+        int w = blurred.getWidth(), h = blurred.getHeight();
+        int[] px = new int[w * h];
+        blurred.getPixels(px, 0, w, 0, 0, w, h);
+        for (int pass = 0; pass < 2; pass++) { px = boxH(px, w, h, 5); px = boxV(px, w, h, 5); }
+        float cx = (w - 1) / 2f, cy = (h - 1) / 2f, r = Math.min(w, h) / 2f;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                float dd = (float) Math.hypot(x - cx, y - cy) / r;
+                float a = dd >= 1 ? 0 : dd < 0.35f ? 1 : (float) Math.pow(1 - (dd - 0.35f) / 0.65f, 1.6);
+                int i = y * w + x;
+                px[i] = (Math.round(a * 255) << 24) | (px[i] & 0xFFFFFF);
+            }
+        Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        out.setPixels(px, 0, w, 0, 0, w, h);
         return out;
     }
 
