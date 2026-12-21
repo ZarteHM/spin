@@ -1,0 +1,1 @@
+Les listes Jellyfin et Plex se rangent avec les vôtres dans « Vos listes », avec leur pochette, et s'ouvrent de la même façon. Un album ouvert depuis un artiste ou un genre montre maintenant tous ses morceaux.

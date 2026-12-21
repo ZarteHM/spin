@@ -1,0 +1,1 @@
+Jellyfin and Plex playlists now sit with your own playlists, with their cover, and open the same way. An album opened from an artist or a genre now shows all of its tracks.
