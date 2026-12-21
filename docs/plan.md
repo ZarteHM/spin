@@ -1,0 +1,62 @@
+# Plan de Spin
+
+Tenu par le chef de projet. Statuts : `à faire` · `en cours` · `fait` · `bloqué`.
+
+## Tâches
+
+Issues de l'audit d'ergonomie de l'écran lecteur (2026-12-20, `docs/tests/audit-lecteur.md`).
+
+| # | Tâche | Rôle | Statut | Critère de fin | Spec |
+|---|-------|------|--------|----------------|------|
+| 0 | Rendre le build possible sur ce poste (SDK Android absent, chemin « Général » refusé par le plugin) | utilisatrice / développeur | fait | `assembleGithubDebug` passe | — |
+| 1 | Lecture à l'envers bloquée à 0:00 (`AudioEngine.java:191`) : s'arrêter proprement, lecture/pause relance | développeur | fait (validé, `docs/tests/bugs-audit.md`) | à 0:00 le lecteur passe en pause ; lecture repart | — |
+| 2 | Barre du haut lisible sur pochette claire : voile local ~120 dp + ombre du texte | designer → développeur | fait (validé, `docs/tests/lecteur-contraste.md`) | contraste ≥ 4,5:1 texte, ≥ 3:1 icônes sur pochette blanche | `docs/design/lecteur-contraste.md` |
+| 3 | Accents Noir/Blanc/sombres : contraste par luminance dans `Art.readable`, état actif d'Aléatoire/Répéter marqué par un fond | designer → développeur | à reprendre (designer : spec à revoir, voir tâche 22) | partie lue de l'onde et états actifs visibles avec les 3 cas | `docs/design/lecteur-contraste.md` |
+| 4 | TalkBack : disque activable, onde et molettes réglables avec valeur lue, états Aléatoire/Répéter/J'aime annoncés, vitesse lue | développeur | à faire | parcours complet du lecteur au TalkBack | — |
+| 5 | Retour visuel pendant le scrub du disque (temps en grand + écart, au-dessus du disque) | designer → développeur | fait (validé avec réserves → tâche 24) | position lisible pendant le geste, doigt posé | `docs/design/lecteur-scrub.md` |
+| 6 | Cibles tactiles ≥ 48 dp (pastille vitesse, pastille DJ, ligne artiste, Fermer et préréglages du panneau d'effets) | designer → développeur | fait (validé avec réserves → tâche 23) | toutes les cibles du lecteur ≥ 48 dp | `docs/design/lecteur-cibles.md` |
+| 7 | Accès à la bibliothèque à portée du pouce (glisser vers le haut ou bouton en bas) | designer → développeur | fait (validé, `docs/tests/lecteur-cibles.md`) | ouverture d'une main sans remonter | `docs/design/lecteur-cibles.md` |
+| 8 | États : fin de file, pause (« EN LECTURE »), chargement, hors ligne, erreurs serveur en français avec action, scrub au-delà du chargé | designer → développeur | à reprendre (bugs → tâche 24) | chaque état a un message clair en français | `docs/design/lecteur-etats.md` |
+| 9 | Petits écrans, écran partagé et grande police (hauteurs fixes, unités sp, barre du haut et pastille à 200 %) | designer → développeur | fait (validé avec réserves → tâche 24) | 360×640 et police 200 % sans texte coupé, disque ≥ 220 dp | `docs/design/lecteur-etats.md` |
+| 10 | Éloigner « À l'envers » de « File d'attente » ; feuille vinyle/fond/accent qui reste ouverte avec aperçu | designer → développeur | fait (validé avec réserves → tâches 24, 25) | plus d'inversion par erreur ; essais sans refermer la feuille | `docs/design/lecteur-reglages.md` |
+| 11 | Mineurs : dégradé recréé à chaque image (`DiscView.java:855`), onde redessinée 20×/s (`WaveSeekView.java:121`), couleurs en dur hors `Style`, écriture de la vitesse unifiée, toasts empilés | développeur | à faire | points corrigés, aucune couleur en dur ajoutée | — |
+| 22 | Reprise contraste (test T3) : onde lue/à lire et cadran ≥ 3:1 avec pochettes sombres et bleu/bordeaux (règle d'encre intenable), voile du milieu en Pochette fluide claire (titre 2,1:1), bouton lecture gris de l'accent Noir (2,2:1), icône active plus sombre que l'inactive | designer → développeur | en cours (v2 codée, à tester) | critère 4 de la spec mesuré ≥ 3:1 dans les 4 cas ; titre ≥ 4,5:1 en fluide claire | `docs/design/lecteur-contraste.md` |
+| 23 | Réserves T6 + défauts vus au test : titre 31 dp → 48 ; pastille DJ écrasée à 200 % sur 360 dp ; zone du disque ~181 dp au lieu de ~172 ; FLAC affichés « WAV » (`Decoder.java:59`) ; halo du bouton lecture coupé en carré | développeur | en cours (codé, à tester) | points mesurés sur émulateur | `docs/tests/lecteur-cibles.md` |
+
+| 24 | Bugs et réserves de la 2e série (`docs/tests/lecteur-scrub.md`, `lecteur-etats.md`, `lecteur-reglages.md`) : pilules de fin de file écrasées (139×19 dp, sans fond) ; mode avion avec plusieurs morceaux → « Chargement trop long » puis saut au lieu de « Pas de connexion » ; « Suivant » du bandeau en fin de file = impasse ; fichier supprimé annoncé « Illisible » au lieu de « Fichier introuvable » ; « EN PAUSE/EN LECTURE » affiché pendant une erreur ; « FIN DE LA FILE » + « À suivre » ensemble à l'envers ; écart de la bulle tronqué (+0:00) ; disque 217 dp à 360 dp/200 % ; disque qui bouge de 1-2 px à l'arrivée d'une pastille (rangée fixe 48 dp) ; commandes compactes trop grandes (lecture 96 au lieu de 72) ; Retour depuis File ouvert par « À suivre » (à revérifier après tâche 13) | développeur | à reprendre : en mode avion, flux non téléchargé sauté en < 0,3 s sans bandeau ni message (« EN LECTURE » reste) ; le reste validé | chaque point revérifié sur émulateur | — |
+| 25 | Ergonomie 2e série : portée « Tous les albums » incompréhensible quand l'album a sa matière (ligne « Cet album garde son vinyle X · Comme les autres ») ; libellés coupés sous les vignettes ; hors ligne annoncé dès que le réseau manque, action « Jouer les téléchargés » | designer → développeur | à faire | spec mise à jour puis testée | `lecteur-reglages.md`, `lecteur-etats.md` |
+
+| 26 | Vinyle presque aussi large que l'écran (portrait) : le carré du disque ≈ largeur de l'écran | designer → développeur | fait (validé, `docs/tests/lecteur-disposition.md`) | carré du disque ≥ ~92 % de la largeur en portrait | `docs/design/lecteur-disposition.md` |
+| 27 | Compacter le bas : infos rapprochées, la majorité des éléments touchables dans le tiers bas de l'écran | designer → développeur | fait avec réserves : album coupé à 360 dp alors que FLAC reste affiché ; « Lancer un DJ » coupé à 200 % ; halo du bouton lecture encore carré ; rond visible 64/56 dp au lieu de 80/72 (à trancher) ; ~47 dp vides au-dessus du disque à 411 dp | mesure : la plupart des cibles sous les 2/3 de la hauteur | `docs/design/lecteur-disposition.md` |
+| 28 | Pochette fluide : moins mélanger les couleurs, comme des liquides qui ne se mélangent pas complètement | designer → développeur | à reprendre : une couleur couvre presque tout l'écran, nappes non visibles ; 15,5 % d'images en retard sur émulateur | zones de couleur distinctes aux bords nets mais souples | `docs/design/lecteur-disposition.md` |
+| 29 | Icône pause pas centrée dans le bouton lecture | développeur | fait (validé) | icône pause et lecture centrées optiquement | — |
+
+Autres remarques du test (rattachées) : téléchargement en cours non indiqué sur la page d'album → tâche 18 ; Retour après bibliothèque/Couleur du son → tâche 13 ; toasts qui couvrent les commandes → tâche 11.
+
+Issues de l'audit de navigation de toute l'app (2026-12-20, `docs/tests/audit-navigation.md`).
+
+| # | Tâche | Rôle | Statut | Critère de fin | Spec |
+|---|-------|------|--------|----------------|------|
+| 12 | Couleur du son ouvert depuis la bibliothèque reste caché dessous (`MainActivity.java:265-276`, `:834`) : fermer la bibliothèque avant `showFx(true)` | développeur | fait (validé, `docs/tests/bugs-audit.md`) | le panneau s'affiche au-dessus depuis ⋮ de la bibliothèque | — |
+| 13 | Retour suit le chemin réellement parcouru (file, album/artiste ouverts du lecteur, « Aller à l'album ») | designer → développeur | en cours (codé, à tester) | un Retour ramène à l'écran précédent dans chaque cas | `docs/design/navigation-retour.md` |
+| 14 | Actions d'album/artiste/genre sans appui long : ⋮ contextuel de la page, artiste de l'en-tête touchable | designer → développeur | en cours (codé, à tester) | chaque action atteignable par un bouton visible | `docs/design/navigation-actions.md` |
+| 15 | Onglets : Listes en 2e position, fondu au bord pour signaler la suite | designer → développeur | à faire | Titres aimés et Téléchargés trouvables sans faire défiler à l'aveugle | `docs/design/navigation-onglets.md` |
+| 16 | File : s'ouvrir sur le morceau en cours, section « À suivre » (aussi au lecteur) | designer → développeur | à faire | le morceau en cours est visible à l'ouverture | `docs/design/navigation-file.md` |
+| 17 | Grande bibliothèque : recherche globale, défilement rapide / index alphabétique | designer → développeur | à faire | trouver un titre parmi 3 000 en quelques secondes | `docs/design/navigation-recherche.md` |
+| 18 | États serveurs et téléchargements visibles dans la bibliothèque ; message de première synchro au lieu de « vide » | designer → développeur | à faire | progression et erreurs visibles hors Sources | `docs/design/lecteur-etats.md` |
+| 19 | Double « Télécharger » lance tout en double (`Downloads.java:126`) | développeur | fait (validé, `docs/tests/bugs-audit.md`) | un second toucher n'ajoute rien | — |
+| 20 | Confirmation avant de se déconnecter de Jellyfin/Plex, bouton éloigné de « Relire »/« Changer » (`LibraryPanel.java:1327`, `:1446`, `:1528`) | designer → développeur | en cours (codé, à tester) | pas de déconnexion par erreur | `docs/design/navigation-actions.md` |
+| 21 | Mineurs N-E9 à N-E18 (hors ligne/source/qualité en bibliothèque, historique et effacement, À propos/confidentialité, suppressions sans annulation, menus, cibles 36-44 dp) | designer → développeur | à faire | points traités ou écartés avec raison | à définir |
+
+## Décisions
+
+- 2026-12-20 : audit du lecteur fait à la lecture du code uniquement (pas de build ni d'émulateur sur ce poste). 13 vérifications à faire sur téléphone, listées à la fin du rapport.
+- 2026-12-20 : build réparé (SDK installé, `local.properties`, `android.overridePathCheck=true` dans le gradle.properties du projet ; plateforme 36 téléchargée par AGP). Image système de l'émulateur à installer avant les tests sur appareil.
+- 2026-12-20 : 11 specs écrites (`docs/design/README.md` donne l'ordre). Choix : `Style.accentInk` (contraste par luminance), accent Noir = thème monochrome, rangée du bas « vitesse · À l'envers · Effets · File · Bibliothèque », Retour qui suit le chemin, ⋮ contextuel. Tâche 20 tranchée par l'utilisatrice : les téléchargements restent lisibles après déconnexion d'un serveur.
+- 2026-12-20 : premiers tests sur émulateur (téléphone verrouillé, rien testé dessus ; Spin y est passé en 3.7 debug par `install -r`, données et réglages intacts). Validés : 1, 2, 7, 12, 19 ; 6 avec réserves ; 3 à reprendre. Détection hors ligne par l'erreur reçue, sans permission réseau (évite de toucher au manifeste et à PRIVACY.md).
+- 2026-12-20 : spec contraste v2 — fond plafonné par un voile du milieu (du titre jusqu'en bas, zone du disque sans voile), encre réglée sur la partie à lire (3:1) et sur le fond (4,5:1), liseré sous l'arc, icône active en TEXT. À faire valider à l'œil par l'utilisatrice sur pochette claire (le voile assombrit le bas du fond animé).
+- 2026-12-20 (tâche 13) : les boutons Bibliothèque et le glisser vers le haut comptent comme « ouvert depuis le lecteur » (un Retour y ramène) ; chevron + maison sur une page ouverte depuis le lecteur ; Fond/Vinyle/Accent ouverts depuis la bibliothèque laissent sur le lecteur (on y voit le disque). Validé par le chef de projet, à confirmer au test.
+- 2026-12-21 : l'utilisatrice demande les points 26-29 en priorité et un budget limité (au plus 6/8 des jetons de la semaine) : arrêt une fois ces points faits. 3e série de tests (22, 23, 13, 14, 20) et tâche 25 mises en attente ; dans la tâche 24, les points 8-10 (tailles du disque et des commandes) sont remplacés par la nouvelle disposition.
+- 2026-12-21 : pas de saut automatique quand l'erreur vient de la source (pas de connexion, serveur injoignable, session expirée) : le lecteur s'arrête sur le bandeau. Pistes de la tâche 25 notées par le designer (hors ligne sans permission réseau, pause au lieu de saut, « Jouer les téléchargés »).
+- 2026-12-21 : arrêt demandé par l'utilisatrice une fois ses 4 points vus. Rien n'est commité. Non testés sur appareil : 13, 14, 20, 22, 23 (3e série abandonnée). Spin debug (spin-test-5) installé sur le téléphone par `install -r`, données gardées.
+- Ordre proposé : 1 (bug) et 11 (technique) directement au développeur dès que le build marche ; en parallèle, specs du designer pour 2-3, puis 5-10. Le 4 (TalkBack) passe après les specs qui modifient les contrôles.

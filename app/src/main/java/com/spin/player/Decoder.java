@@ -49,14 +49,49 @@ final class Decoder implements Runnable {
 
     boolean isCancelled() { return cancelled; }
 
-    private void readQuality(MediaFormat f) {
+    /**
+     * Le conteneur d'origine quand la piste arrive déjà décodée (audio/raw : l'extracteur FLAC d'Android fait ainsi).
+     * D'abord ce que dit l'extracteur, puis les premiers octets d'un fichier local, puis l'adresse.
+     */
+    private String rawContainer(MediaExtractor ex) {
+        StringBuilder b = new StringBuilder();
+        try {
+            android.os.PersistableBundle m = ex.getMetrics();
+            if (m != null) {
+                b.append(m.getString(MediaExtractor.MetricsConstants.FORMAT, "")).append(' ')
+                        .append(m.getString(MediaExtractor.MetricsConstants.MIME_TYPE, "")).append(' ');
+            }
+        } catch (Exception ignored) {}
+        String k = b.toString().toLowerCase(java.util.Locale.ROOT);
+        if (k.contains("flac")) return "FLAC";
+        if (k.contains("aif")) return "AIFF";
+        if (k.contains("wav")) return "WAV";
+        if (!url.startsWith("http")) {
+            byte[] h = new byte[12];
+            try (java.io.InputStream in = ctx.getContentResolver().openInputStream(Uri.parse(url))) {
+                int n = 0, r;
+                while (in != null && n < h.length && (r = in.read(h, n, h.length - n)) > 0) n += r;
+                String sig = new String(h, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1);
+                if (sig.startsWith("fLaC")) return "FLAC";
+                if (sig.startsWith("FORM") && n >= 12 && sig.startsWith("AIF", 8)) return "AIFF";
+                if (sig.startsWith("RIFF") && n >= 12 && sig.startsWith("WAVE", 8)) return "WAV";
+            } catch (Exception ignored) {}
+        }
+        String u = (url + " " + (tape.track.path != null ? tape.track.path : "")).toLowerCase(java.util.Locale.ROOT);
+        if (u.contains(".flac") || u.contains("%2eflac")) return "FLAC";
+        if (u.contains(".aif") || u.contains("%2eaif")) return "AIFF";
+        return "WAV";
+    }
+
+    private void readQuality(MediaFormat f, MediaExtractor ex) {
         String mime = f.getString(MediaFormat.KEY_MIME);
         String m = mime == null ? "" : mime.toLowerCase(java.util.Locale.ROOT);
         String c;
         boolean ll = false;
         if (m.contains("flac")) { c = "FLAC"; ll = true; }
         else if (m.contains("alac")) { c = "ALAC"; ll = true; }
-        else if (m.contains("raw") || m.contains("wav") || m.contains("pcm")) { c = "WAV"; ll = true; }
+        else if (m.contains("raw")) { c = rawContainer(ex); ll = true; }
+        else if (m.contains("wav") || m.contains("pcm")) { c = "WAV"; ll = true; }
         else if (m.contains("mpeg")) c = "MP3";
         else if (m.contains("mp4a") || m.contains("aac")) c = "AAC";
         else if (m.contains("opus")) c = "Opus";
@@ -94,7 +129,16 @@ final class Decoder implements Runnable {
         MediaExtractor ex = new MediaExtractor();
         MediaCodec dec = null;
         try {
-            if (url.startsWith("http")) ex.setDataSource(url, headers);
+            if (url.startsWith("http")) {
+                if (noNetwork() && !cancelled) {
+                    // sans réseau, l'extracteur réessaie longtemps : on le dit tout de suite
+                    tape.fail = Tape.FAIL_OFFLINE;
+                    tape.error = "pas de réseau";
+                    tape.done = true;
+                    return;
+                }
+                ex.setDataSource(url, headers);
+            }
             else ex.setDataSource(ctx, Uri.parse(url), null);
             int ti = -1;
             MediaFormat fmt = null;
@@ -109,7 +153,7 @@ final class Decoder implements Runnable {
                 long us = fmt.getLong(MediaFormat.KEY_DURATION);
                 if (us > 0) tape.expected = (int) Math.min(Integer.MAX_VALUE / 4L, us * Tape.SR / 1_000_000L);
             }
-            readQuality(fmt);
+            readQuality(fmt, ex);
             dec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME));
             dec.configure(fmt, null, null, 0);
             dec.start();
@@ -189,11 +233,17 @@ final class Decoder implements Runnable {
             }
             if (!cancelled) {
                 tape.decoded = frames;
+                if (frames == 0) {
+                    tape.fail = classify(null, 0);
+                    tape.error = "morceau vide";
+                }
                 tape.done = true;
-                if (frames == 0) tape.error = "morceau vide";
             }
         } catch (Exception e) {
             if (!cancelled) {
+                // le message brut ne va qu'au journal ; l'écran affiche la cause classée
+                android.util.Log.w("Spin", "Lecture impossible : " + tape.track.title, e);
+                tape.fail = classify(e, tape.decoded);
                 tape.error = e.getMessage() != null ? e.getMessage() : "lecture impossible";
                 tape.done = true;
             }
@@ -204,6 +254,72 @@ final class Decoder implements Runnable {
             }
             ex.release();
             if (!cancelled && onDone != null) onDone.run();
+        }
+    }
+
+    /**
+     * Le téléphone n'a-t-il pas de réseau du tout ? Une résolution du nom et une connexion brève au serveur
+     * (sans permission d'état du réseau) : en mode avion, elles échouent aussitôt. Un serveur lent ou éteint
+     * n'est pas tranché ici : l'extracteur et classify s'en chargent.
+     */
+    private boolean noNetwork() {
+        try {
+            java.net.URL u = new java.net.URL(url);
+            int port = u.getPort() > 0 ? u.getPort() : u.getDefaultPort();
+            java.net.InetAddress a = java.net.InetAddress.getByName(u.getHost());
+            try (java.net.Socket so = new java.net.Socket()) {
+                so.connect(new java.net.InetSocketAddress(a, port), 3000);
+            }
+            return false;
+        } catch (java.net.UnknownHostException x) {
+            return true;
+        } catch (IOException x) {
+            String m = String.valueOf(x.getMessage());
+            return m.contains("ENETUNREACH") || m.contains("Network is unreachable");
+        } catch (Exception x) {
+            return false;
+        }
+    }
+
+    /**
+     * Range l'échec dans une catégorie (Tape.FAIL_…). Fichier : existe-t-il encore ? Flux : une petite requête
+     * dit si le réseau, le serveur ou la session est en cause (sur ce fil, jamais sur celui de l'écran).
+     */
+    private int classify(Exception e, int frames) {
+        Track t = tape.track;
+        if (url == null || !url.startsWith("http")) {
+            // morceau de serveur sans adresse de flux ni téléchargement : le serveur n'est plus connecté
+            if (t.kind != Track.LOCAL && (url == null || !url.startsWith("file:"))) return Tape.FAIL_EXPIRED;
+            try (android.os.ParcelFileDescriptor fd = ctx.getContentResolver().openFileDescriptor(Uri.parse(url), "r")) {
+                if (fd == null) return Tape.FAIL_MISSING;
+            } catch (Exception x) {
+                return Tape.FAIL_MISSING;
+            }
+            return frames > 0 ? Tape.FAIL_OTHER : Tape.FAIL_FORMAT;
+        }
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(5000);
+            if (headers != null) for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
+            c.setRequestProperty("Range", "bytes=0-0");
+            int code = c.getResponseCode();
+            if (code == 401 || code == 403) return Tape.FAIL_EXPIRED;
+            if (code == 404 || code == 410) return Tape.FAIL_MISSING;
+            if (code >= 400) return Tape.FAIL_OTHER;
+            // le serveur répond et livre le fichier : c'est le format, ou une coupure en cours de route
+            return frames > 0 ? Tape.FAIL_OTHER : Tape.FAIL_FORMAT;
+        } catch (java.net.UnknownHostException x) {
+            return Tape.FAIL_OFFLINE;
+        } catch (IOException x) {
+            String m = String.valueOf(x.getMessage());
+            if (m.contains("ENETUNREACH") || m.contains("Network is unreachable")) return Tape.FAIL_OFFLINE;
+            return Tape.FAIL_UNREACHABLE;
+        } catch (Exception x) {
+            return Tape.FAIL_OTHER;
+        } finally {
+            if (c != null) c.disconnect();
         }
     }
 

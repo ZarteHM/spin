@@ -92,6 +92,13 @@ final class Playlists {
 
     static List<Pl> remote() { return remote; }
 
+    /** Après la déconnexion d'un serveur : ses listes ne sont plus montrées. */
+    static void forget(int kind) {
+        List<Pl> l = new ArrayList<>();
+        for (Pl p : remote) if (p.kind != kind) l.add(p);
+        remote = l;
+    }
+
     /** Relit les listes des serveurs connectés, en arrière-plan. */
     static void refreshRemote(Context c, Runnable done) {
         if (loadingRemote) return;

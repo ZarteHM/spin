@@ -28,6 +28,11 @@ final class Tape {
     volatile int expected;
     volatile boolean done = false;
     volatile String error;
+    /** Cause de l'erreur, classée par le décodeur (pour un message clair à l'écran). */
+    static final int FAIL_OTHER = 0, FAIL_OFFLINE = 1, FAIL_UNREACHABLE = 2, FAIL_EXPIRED = 3, FAIL_MISSING = 4, FAIL_FORMAT = 5;
+    volatile int fail = FAIL_OTHER;
+    /** Morceau de serveur lu depuis son téléchargement (sans réseau). */
+    volatile boolean offline;
     /** Qualité du fichier source (avant conversion pour la sortie) : codec, fréquence, bits, débit, canaux. */
     volatile String codec;
     volatile int srcRate, srcBits, srcKbps, srcChannels;

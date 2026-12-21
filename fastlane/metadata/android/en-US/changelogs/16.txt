@@ -1,0 +1,1 @@
+A more comfortable player: bigger vinyl, controls grouped at the bottom, swipe up for the library, time bubble while scrubbing, better contrast on light covers, clear error messages, Back returns to the previous screen, ⋮ menu on album and artist pages.

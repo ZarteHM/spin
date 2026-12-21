@@ -11,9 +11,12 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SweepGradient;
 import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
+import android.util.TypedValue;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
 
 /**
  * Le disque : la pochette tourne comme l'étiquette d'un vinyle (33 tours ⅓) au centre d'un
@@ -43,6 +46,25 @@ public class DiscView extends View {
     private long lastMoveNs, lastFrameNs;
     private boolean flinging, touching;
     private float touchGlow;
+
+    // ---------- bulle de temps : position visée et écart pendant qu'on tourne le disque ----------
+    private static final String BUB_WIDE = "88:88\u2009/\u200988:88", BUB_WIDE_H = "8:88:88\u2009/\u20098:88:88";
+    private static final String BUB_EDGE = "Pas encore chargé";
+    private final Paint bubBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bubT1 = new Paint(Paint.ANTI_ALIAS_FLAG), bubT2 = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF bubRf = new RectF();
+    private final DecelerateInterpolator bubEase = new DecelerateInterpolator();
+    private static final android.view.animation.AccelerateDecelerateInterpolator PULSE = new android.view.animation.AccelerateDecelerateInterpolator();
+    /** Bulle à l'écran (y compris pendant sa disparition) ; au-dessus du centre (doigt posé en bas). */
+    private boolean bubOn, bubAbove, bubHours;
+    private long bubShownAt, bubIdleAt;
+    private double bubAnchor, bubTarget;
+    private float bubSize1, bubSize2, bubW, bubWH;
+    // textes refaits seulement quand une valeur affichée change (pas d'allocation à chaque image)
+    private long bubT = -1, bubL = -2, bubD = Long.MIN_VALUE;
+    private boolean bubEdge;
+    private String bubLine1 = "", bubLine2 = "";
+    private int bubColor2 = Style.TEXT2;
 
 
     private final Runnable flingStep = new Runnable() {
@@ -74,6 +96,13 @@ public class DiscView extends View {
         note = c.getDrawable(R.drawable.ic_music).mutate();
         arc.setStyle(Paint.Style.STROKE);
         arc.setStrokeCap(Paint.Cap.ROUND);
+        bubBg.setStyle(Paint.Style.FILL);
+        bubT1.setTypeface(Style.bold());
+        bubT1.setFontFeatureSettings("tnum");
+        bubT1.setTextAlign(Paint.Align.CENTER);
+        bubT2.setTypeface(Style.medium());
+        bubT2.setFontFeatureSettings("tnum");
+        bubT2.setTextAlign(Paint.Align.CENTER);
         setContentDescription("Disque : tournez pour avancer ou reculer, touchez pour lecture ou pause");
     }
 
@@ -736,11 +765,11 @@ public class DiscView extends View {
     protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
         float cx = w / 2f, cy = h / 2f;
-        float R = Math.min(w, h) / 2f - 20 * d;
+        float R = dialRadius();
         if (R <= 0) return;
         float D = R * 0.885f;
         float L = D * 0.40f;
-        int acc = Style.accent;
+        int acc = Style.accent, ink = Style.accentInk;   // remplissage (étiquette) et encre (cadran, sillon)
         Player pl = Player.get();
         int style = Style.vinylFor(getContext(), pl != null ? pl.current() : null);
         Bitmap cov = pl != null ? pl.cover : null;
@@ -775,7 +804,7 @@ public class DiscView extends View {
             boolean major = i % 10 == 0;
             float r0 = R * (major ? 0.935f : 0.952f), r1 = R * 0.968f;
             p.setStrokeWidth((major ? 1.6f : 1f) * d);
-            p.setColor(i / 120f <= frac ? Style.alpha(acc, major ? 0xCC : 0x77) : (major ? 0x38FFFFFF : 0x1AFFFFFF));
+            p.setColor(i / 120f <= frac ? Style.alpha(ink, major ? 0xCC : 0x77) : (major ? 0x38FFFFFF : 0x1AFFFFFF));
             c.drawLine(cx + (float) Math.cos(a) * r0, cy + (float) Math.sin(a) * r0,
                     cx + (float) Math.cos(a) * r1, cy + (float) Math.sin(a) * r1, p);
         }
@@ -785,17 +814,37 @@ public class DiscView extends View {
         arc.setStrokeWidth((2.5f + touchGlow * 1.5f) * d);
         arc.setColor(0x14FFFFFF);
         c.drawArc(rf, -90, 360, false, arc);
-        if (frac > 0) {
-            arc.setColor(acc);
-            arc.setShadowLayer((6 + 6 * touchGlow) * d, 0, 0, Style.alpha(acc, 0x99));
-            c.drawArc(rf, -90, Math.max(0.6f, 360 * frac), false, arc);
-            arc.clearShadowLayer();
+        // flux qui se charge : le point du cadran pulse (100 % → 35 % → 100 %, 900 ms), rien d'autre ne bouge
+        boolean loading = engine.mode == AudioEngine.PLAY && tp != null && tp.error == null && (engine.starving || tp.decoded == 0);
+        if (frac > 0 || loading) {
             double ea = Math.toRadians(-90 + 360 * frac);
             float ex = cx + (float) Math.cos(ea) * ar, ey = cy + (float) Math.sin(ea) * ar;
+            float dotR = (4.5f + 2 * touchGlow) * d;
+            // liseré sombre sous l'arc et sous son point (tracés pleins) : net même sur une pochette claire
+            int rim = Style.alpha(Style.VEIL, 0xB3);
+            if (frac > 0) {
+                arc.setStrokeWidth((2.5f + touchGlow * 1.5f + 3f) * d);
+                arc.setColor(rim);
+                c.drawArc(rf, -90, Math.max(0.6f, 360 * frac), false, arc);
+                arc.setStrokeWidth((2.5f + touchGlow * 1.5f) * d);
+            }
             p.setStyle(Paint.Style.FILL);
-            p.setColor(acc);
-            c.drawCircle(ex, ey, (4.5f + 2 * touchGlow) * d, p);
-            p.setColor(0xFFFFFFFF);
+            p.setColor(rim);
+            c.drawCircle(ex, ey, dotR + 1.5f * d, p);
+            if (frac > 0) {
+                arc.setColor(ink);
+                arc.setShadowLayer((6 + 6 * touchGlow) * d, 0, 0, Style.alpha(ink, 0x99));
+                c.drawArc(rf, -90, Math.max(0.6f, 360 * frac), false, arc);
+                arc.clearShadowLayer();
+            }
+            int da0 = 0xFF;
+            if (loading) {
+                float ph = (SystemClock.uptimeMillis() % 900) / 900f;
+                da0 = Math.round(0xFF * (1f - 0.65f * PULSE.getInterpolation(ph < 0.5f ? ph * 2 : (1 - ph) * 2)));
+            }
+            p.setColor(Style.alpha(ink, Math.round((ink >>> 24) * da0 / 255f)));
+            c.drawCircle(ex, ey, dotR, p);
+            p.setColor(Style.alpha(Style.TEXT, da0));
             c.drawCircle(ex, ey, 1.8f * d, p);
         }
 
@@ -833,14 +882,16 @@ public class DiscView extends View {
         float gr = rOut - (rOut - rIn) * frac;
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(1.2f * d);
-        p.setColor(Style.alpha(acc, len > 0 ? 0x3A : 0));
+        p.setColor(Style.alpha(ink, len > 0 ? 0x3A : 0));
         c.drawCircle(cx, cy, gr, p);
         p.setStyle(Paint.Style.FILL);
         double da = Math.toRadians(angle - 90);
         float dx = cx + (float) Math.cos(da) * gr, dy = cy + (float) Math.sin(da) * gr;
-        p.setColor(Style.alpha(acc, 0x55));
+        p.setColor(Style.alpha(ink, 0x55));
         c.drawCircle(dx, dy, 5.5f * d, p);
-        p.setColor(acc);
+        p.setColor(Style.alpha(Style.VEIL, 0xB3));   // liseré sombre sous le point (vinyle clair, pochette claire)
+        c.drawCircle(dx, dy, 4.5f * d, p);
+        p.setColor(ink);
         c.drawCircle(dx, dy, 3f * d, p);
         p.setColor(0xFFFFFFFF);
         c.drawCircle(dx, dy, 1.3f * d, p);
@@ -919,9 +970,81 @@ public class DiscView extends View {
         c.drawCircle(cx, cy, sp, p);
         p.setStyle(Paint.Style.FILL);
 
+        drawBubble(c, cx, cy, R);
+
         boolean playing = engine.mode == AudioEngine.PLAY;
-        if (playing || flinging || touchGlow > 0.01f || engine.scrubbing || since < 650) postInvalidateOnAnimation();
+        if (playing || flinging || touchGlow > 0.01f || engine.scrubbing || since < 650 || bubOn) postInvalidateOnAnimation();
     }
+
+    /** Bulle « 2:34 / 4:10 » et écart « +0:42 », dans la moitié du disque opposée au doigt. */
+    private void drawBubble(Canvas c, float cx, float cy, float R) {
+        if (!bubOn) return;
+        long now = SystemClock.uptimeMillis();
+        // tailles en sp : la bulle grandit avec la police ; largeur fixe, mesurée une fois par taille
+        float s1 = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 22, getResources().getDisplayMetrics());
+        float s2 = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13, getResources().getDisplayMetrics());
+        if (s1 != bubSize1 || s2 != bubSize2) {
+            bubSize1 = s1; bubSize2 = s2;
+            bubT1.setTextSize(s1);
+            bubT2.setTextSize(s2);
+            float edge = bubT2.measureText(BUB_EDGE);
+            bubW = Math.max(bubT1.measureText(BUB_WIDE), edge) + 28 * d;
+            bubWH = Math.max(bubT1.measureText(BUB_WIDE_H), edge) + 28 * d;
+        }
+        if (touching || flinging) {
+            // doigt posé ou élan : la bulle reste pleine et suit la position visée
+            bubIdleAt = now;
+            bubTarget = engine.scrubbing ? engine.scrubTarget : engine.pos;
+            Tape t = engine.tape();
+            int len = engine.length();
+            boolean unknown = t == null || !t.done && t.expected <= 0;
+            // au-delà de la partie chargée : c'est la position voulue (sans limite) qui compte, pas la tête bloquée
+            double asked = engine.scrubbing ? engine.scrubWant : bubTarget;
+            boolean atEdge = t != null && !t.done && asked >= t.decoded - AudioEngine.SR * 0.25;
+            long ts = (long) (bubTarget / AudioEngine.SR), ls = unknown ? -1 : len / AudioEngine.SR;
+            long ds = Math.round((bubTarget - bubAnchor) / AudioEngine.SR);   // au plus proche : l'écart bouge dès une demi-seconde
+            if (ts != bubT || ls != bubL) {
+                bubT = ts; bubL = ls;
+                bubHours = ls >= 3600 || ts >= 3600;
+                String a = Track.clock(ts * 1000);
+                bubLine1 = ls < 0 ? a : a + "\u2009/\u2009" + Track.clock(ls * 1000);
+            }
+            if (ds != bubD || atEdge != bubEdge) {
+                bubD = ds; bubEdge = atEdge;
+                if (atEdge) { bubLine2 = BUB_EDGE; bubColor2 = Style.TEXT2; }
+                else if (ds == 0) { bubLine2 = "0:00"; bubColor2 = Style.TEXT2; }
+                else { bubLine2 = (ds > 0 ? "+" : "\u2212") + Track.clock(Math.abs(ds) * 1000); bubColor2 = 0; }
+            }
+        }
+        long idle = now - bubIdleAt;
+        if (idle >= 800) { bubOn = false; return; }
+        float in = bubEase.getInterpolation(Math.min(1f, (now - bubShownAt) / 120f));
+        float a = in * (idle <= 600 ? 1f : 1f - (idle - 600) / 200f);
+        float sc = 0.92f + 0.08f * in;
+
+        float h1 = bubT1.descent() - bubT1.ascent(), h2 = bubT2.descent() - bubT2.ascent();
+        float bw = bubHours ? bubWH : bubW, bh = 16 * d + h1 + 2 * d + h2;
+        // grande police ou petit disque : la bulle rétrécit pour tenir dans la vue, et y reste entière
+        float fit = Math.min(1f, Math.min((getWidth() - 8 * d) / bw, (getHeight() - 8 * d) / bh));
+        float half = bh * fit / 2f;
+        float by = bubAbove ? cy - 0.62f * R : cy + 0.62f * R;
+        by = Math.max(4 * d + half, Math.min(getHeight() - 4 * d - half, by));
+        c.save();
+        c.scale(sc * fit, sc * fit, cx, by);
+        bubRf.set(cx - bw / 2, by - bh / 2, cx + bw / 2, by + bh / 2);
+        bubBg.setColor(Style.alpha(Style.BG, Math.round(0xD9 * a)));
+        c.drawRoundRect(bubRf, 14 * d, 14 * d, bubBg);
+        float y1 = bubRf.top + 8 * d - bubT1.ascent();
+        bubT1.setColor(Style.alpha(Style.TEXT, Math.round(0xFF * a)));
+        c.drawText(bubLine1, cx, y1, bubT1);
+        int c2 = bubColor2 == 0 ? Style.accentInk : bubColor2;   // l'accent peut changer pendant la bulle
+        bubT2.setColor(Style.alpha(c2, Math.round((c2 >>> 24) * a)));
+        c.drawText(bubLine2, cx, y1 + bubT1.descent() + 2 * d - bubT2.ascent(), bubT2);
+        c.restore();
+    }
+
+    /** Rayon du cadran dessiné (l'arc d'avancement est à 99,5 % de ce rayon). */
+    private float dialRadius() { return Math.min(getWidth(), getHeight()) / 2f - 20 * d; }
 
     private float angleOf(MotionEvent e) {
         return (float) Math.atan2(e.getY() - getHeight() / 2f, e.getX() - getWidth() / 2f);
@@ -932,8 +1055,9 @@ public class DiscView extends View {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
                 float dx = e.getX() - getWidth() / 2f, dy = e.getY() - getHeight() / 2f;
-                float R = Math.min(getWidth(), getHeight()) / 2f;
-                if (dx * dx + dy * dy > R * R) return false;
+                // prise limitée au disque dessiné + 8 dp : à côté, le toucher passe (geste Retour du bord)
+                float R = dialRadius() + 8 * d;
+                if (R <= 8 * d || dx * dx + dy * dy > R * R) return false;
                 lastAngle = angleOf(e);
                 downX = e.getX(); downY = e.getY();
                 downAt = System.currentTimeMillis();
@@ -941,6 +1065,12 @@ public class DiscView extends View {
                 tickAccum = 0;
                 velocity = 0;
                 lastMoveNs = System.nanoTime();
+                // bulle : dans la moitié opposée au doigt, écart compté depuis la pose
+                bubAbove = e.getY() >= getHeight() / 2f;
+                bubAnchor = engine.scrubbing ? engine.scrubTarget : engine.pos;
+                bubD = Long.MIN_VALUE;
+                // doigt reposé pendant la disparition : la bulle revient tout de suite
+                if (bubOn) bubShownAt = SystemClock.uptimeMillis() - 120;
                 // attraper un disque lancé : il s'arrête sous le doigt (ce n'est pas un toucher)
                 if (flinging) { stopFling(); moved = true; }
                 touching = true;
@@ -952,6 +1082,7 @@ public class DiscView extends View {
                 if (!moved && Math.hypot(e.getX() - downX, e.getY() - downY) > 8 * d) moved = true;
                 if (!engine.hasTape()) return true;
                 if (moved && !engine.scrubbing) engine.beginScrub();
+                if (moved && !bubOn) { bubOn = true; bubShownAt = bubIdleAt = SystemClock.uptimeMillis(); }
                 float a = angleOf(e);
                 double da = a - lastAngle;
                 if (da > Math.PI) da -= 2 * Math.PI;

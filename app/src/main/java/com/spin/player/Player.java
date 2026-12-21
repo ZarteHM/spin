@@ -65,6 +65,12 @@ final class Player implements AudioEngine.Listener {
     /** DJ en cours (DJ.LIGNEE…), -1 si aucun : la file s'allonge toute seule. */
     volatile int dj = -1;
     private Track djSeed;
+    /** La file est finie (dernier morceau joué sans répétition, ou début atteint à l'envers) : le lecteur est en pause. */
+    volatile boolean ended;
+    /** Compte les morceaux sautés d'eux-mêmes après une erreur : l'interface le signale brièvement. */
+    volatile int skipped;
+    /** Cause (Tape.FAIL_…) du dernier morceau sauté de lui-même. */
+    volatile int skippedFail;
 
     private Player(Context c) {
         app = c;
@@ -82,6 +88,14 @@ final class Player implements AudioEngine.Listener {
     synchronized int index() { return index; }
     synchronized Track current() { return index >= 0 && index < queue.size() ? queue.get(index) : null; }
     boolean playing() { return engine.mode == AudioEngine.PLAY; }
+
+    /** Morceau qui suivra dans l'ordre réel (aléatoire et DJ compris) ; null en fin de file ou en « Répéter ce morceau ». */
+    synchronized Track upNext() {
+        if (ended || index < 0 || index >= queue.size() || repeat == REPEAT_ONE) return null;
+        int n = index + 1;
+        if (n < queue.size()) return queue.get(n);
+        return repeat == REPEAT_ALL ? queue.get(0) : null;
+    }
 
     // ---------- DJ ----------
     /** Lance un DJ : à partir de seed (null = au hasard), puis la file se prolonge toute seule. */
@@ -150,6 +164,16 @@ final class Player implements AudioEngine.Listener {
         changed();
     }
 
+    /** Plusieurs morceaux juste après celui en cours, dans leur ordre (album, artiste, liste). */
+    synchronized void playNext(List<Track> l) {
+        if (l.isEmpty()) return;
+        boolean was = queue.isEmpty();
+        queue.addAll(Math.min(queue.size(), index + 1), l);
+        if (original != null) original.addAll(l);
+        if (was) load(0, false, 0);
+        changed();
+    }
+
     synchronized void enqueue(Track t) {
         queue.add(t);
         if (original != null) original.add(t);
@@ -188,11 +212,27 @@ final class Player implements AudioEngine.Listener {
     synchronized void jump(int i) { if (i >= 0 && i < queue.size()) load(i, true, 0); }
 
     void toggle() {
-        if (playing()) { engine.mode = AudioEngine.IDLE; save(); }
+        if (playing()) { engine.mode = AudioEngine.IDLE; engine.forgetWant(); save(); }
         else play();
     }
 
+    /** Fin de la file : la relire depuis son premier morceau (aléatoire et répétition gardés). */
+    synchronized void replay() {
+        if (queue.isEmpty()) return;
+        failures = 0;
+        load(0, true, 0);
+    }
+
+    /** Après une erreur : relance le même morceau, à la même position. */
+    synchronized void retry() {
+        if (current() == null) return;
+        failures = 0;
+        autoSkipping = false;
+        load(index, true, engine.pos);
+    }
+
     synchronized void play() {
+        ended = false;
         if (cur == null) { if (!queue.isEmpty()) load(Math.max(0, index), true, 0); return; }
         if (cur.error != null) { load(index, true, 0); return; }
         engine.play();
@@ -201,7 +241,7 @@ final class Player implements AudioEngine.Listener {
     synchronized void next() {
         if (queue.isEmpty()) return;
         int n = index + 1;
-        if (n >= queue.size()) { if (repeat == REPEAT_OFF) { engine.mode = AudioEngine.IDLE; return; } n = 0; }
+        if (n >= queue.size()) { if (repeat == REPEAT_OFF) { engine.mode = AudioEngine.IDLE; ended = true; version++; return; } n = 0; }
         load(n, true, 0);
     }
 
@@ -265,6 +305,7 @@ final class Player implements AudioEngine.Listener {
         stopAll();
         if (i < 0 || i >= queue.size()) return;
         index = i;
+        ended = false;
         Track t = queue.get(i);
         Tape old = cur;
         try {
@@ -275,7 +316,9 @@ final class Player implements AudioEngine.Listener {
         }
         engine.load(cur, startFrames);
         if (old != null) old.discard();
-        curDec = new Decoder(app, cur, url(t), headers(t), () -> h.post(this::afterDecode));
+        String u = url(t);
+        cur.offline = t.kind != Track.LOCAL && u != null && u.startsWith("file:");
+        curDec = new Decoder(app, cur, u, headers(t), () -> h.post(this::afterDecode));
         curDec.start();
         if (autoplay) engine.play();
         else engine.mode = AudioEngine.IDLE;
@@ -306,11 +349,14 @@ final class Player implements AudioEngine.Listener {
         Tape c = cur;
         if (c == null) return;
         if (c.error != null && c.done) {
-            Track t = c.track;
-            message = "Lecture impossible : " + (t.title != null ? t.title : "morceau") + " (" + c.error + ")";
+            // pas de toast : le lecteur affiche un bandeau d'erreur clair (le détail technique est au journal)
             boolean wasPlaying = engine.mode == AudioEngine.PLAY || autoSkipping;
-            if (++failures < Math.max(3, queue.size()) && wasPlaying && index + 1 < queue.size()) {
+            // réseau, serveur ou session en cause : les morceaux suivants échoueraient pareil, on s'arrête sur le bandeau
+            boolean sourceDown = c.fail == Tape.FAIL_OFFLINE || c.fail == Tape.FAIL_UNREACHABLE || c.fail == Tape.FAIL_EXPIRED;
+            if (!sourceDown && ++failures < Math.max(3, queue.size()) && wasPlaying && index + 1 < queue.size()) {
                 autoSkipping = true;
+                skippedFail = c.fail;
+                skipped++;
                 load(index + 1, true, 0);
             } else {
                 engine.mode = AudioEngine.IDLE;
@@ -344,7 +390,9 @@ final class Player implements AudioEngine.Listener {
         }
         nxtIndex = n;
         final Tape mine = nxt;
-        nxtDec = new Decoder(app, nxt, url(t), headers(t), () -> h.post(() -> {
+        String u = url(t);
+        nxt.offline = t.kind != Track.LOCAL && u != null && u.startsWith("file:");
+        nxtDec = new Decoder(app, nxt, u, headers(t), () -> h.post(() -> {
             synchronized (Player.this) { if (nxt == mine && mine.error == null) engine.setNext(mine); }
         }));
         nxtDec.start();
@@ -392,7 +440,7 @@ final class Player implements AudioEngine.Listener {
             synchronized (Player.this) {
                 int n = nextIndex();
                 if (n >= 0 && n != index || repeat == REPEAT_ONE) load(n, true, 0);
-                else { engine.seek(0); version++; save(); }
+                else { engine.seek(0); ended = n < 0; version++; save(); }
             }
         });
     }

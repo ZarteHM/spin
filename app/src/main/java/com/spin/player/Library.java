@@ -212,10 +212,15 @@ final class Library {
         Group(String n) { name = n; }
     }
 
-    /** Tous les morceaux : fichiers du téléphone et serveurs connectés. */
+    /** Tous les morceaux : fichiers du téléphone, serveurs connectés, et morceaux téléchargés
+     *  (ceux-ci restent même quand leur serveur est déconnecté : ils sont sur le téléphone). */
     static List<Track> everything(Context c) {
         List<Track> l = new ArrayList<>(all(c));
-        l.addAll(Servers.tracks(c));
+        List<Track> server = Servers.tracks(c);
+        l.addAll(server);
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Track t : server) seen.add(t.key());
+        for (Track t : Downloads.all(c)) if (seen.add(t.key())) l.add(t);
         sort(l);
         return l;
     }

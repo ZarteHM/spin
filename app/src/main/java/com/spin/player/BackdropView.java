@@ -46,7 +46,32 @@ public class BackdropView extends View {
     private long lastFrame;
     private float level, kick;
 
+    // voile de lisibilité derrière la barre du haut, plus dense quand la pochette est claire
+    private final Paint veil = new Paint();
+    private int veilH = -1, veilInset = -1, insetTop;
+    /** Opacité totale visée en haut (Lumières, Pochette fluide) et opacité affichée. */
+    private float veilLights = 0.25f, veilFluid = SHADE_FLUID, veilA = -1;
+    private static final float SHADE_LIGHTS = 0x40 / 255f, SHADE_FLUID = 0x1A / 255f;
+
+    // voile du milieu : plafonne la luminance du fond derrière le titre, l'onde et les commandes (Style.GROUND_MAX)
+    private final Paint midVeil = new Paint();
+    private int midH = -1, midTop = -1, contentTop = -1;
+    /** Luminance la plus claire du fond (Lumières, Pochette fluide) ; -1 : pas de pochette. */
+    private double lLights = -1, lFluid = -1;
+    /** Opacité du voile du milieu et luminance du fond affichées, et leurs valeurs au début du fondu. */
+    private float midA, midFrom, veilFrom = -1;
+    private double groundA = Style.GROUND_MIN, groundFrom = Style.GROUND_MIN;
+    private int veilMode = -1;
+    // arrêts des voiles sombres du fond (Lumières, Pochette fluide)
+    private static final float[] SHADE_POS = {0f, 0.45f, 0.76f, 1f}, FLUID_POS = {0f, 0.45f, 0.78f, 1f};
+    private static final float[] SHADE_A = {0x40, 0x60, 0xC0, 0xEE}, FLUID_A = {0x1A, 0x30, 0xA0, 0xE6};
+
     public BackdropView(Context c) { super(c); }
+
+    void setInsetTop(int t) { if (t != insetTop) { insetTop = t; invalidate(); } }
+
+    /** Haut du bloc titre (px, dans les coordonnées du fond) : le voile du milieu s'y cale. */
+    void setContentTop(int t) { if (t != contentTop) { contentTop = t; invalidate(); } }
 
     public void setImage(Bitmap b, int[] palette) {
         int[] np = palette != null ? palette : new int[]{0, 0, 0};
@@ -54,10 +79,50 @@ public class BackdropView extends View {
         if (same) return;
         prevPal = currentPal();
         pal = np.clone();
+        // les voiles et le fond repartent de ce qui est affiché, au rythme du fondu
+        veilFrom = veilA;
+        midFrom = midA;
+        groundFrom = groundA;
+        updateVeil(np, b);
         if (b != cur) { prev = cur; prevSoft = curSoft; cur = b; curSoft = Art.softRound(b); }
         changedAt = System.currentTimeMillis();
         invalidate();
     }
+
+    /**
+     * Opacité du voile d'après la couleur la plus claire de la pochette, après le traitement du fond :
+     * 25 % jusqu'à une luminance de 0,05, 75 % à partir de 0,45 (80 % en Pochette fluide), linéaire entre les deux.
+     * Les pochettes sombres gardent exactement le voile d'avant.
+     */
+    private void updateVeil(int[] np, Bitmap b) {
+        boolean any = np[0] != 0 || np[1] != 0 || np[2] != 0;
+        if (!any) {
+            if (b == null) { veilLights = SHADE_LIGHTS; veilFluid = SHADE_FLUID; lLights = lFluid = -1; }   // pas de pochette
+            return;   // palette pas encore prête : on garde la valeur précédente
+        }
+        lLights = 0;
+        lFluid = 0;
+        for (int c : np) {
+            if (c == 0) continue;
+            android.graphics.Color.colorToHSV(c, hv);
+            lLights = Math.max(lLights, Style.luminance(hv[2] < 0.3f ? Style.DARK_LIGHT : c));
+            lFluid = Math.max(lFluid, Style.luminance(fluidColor(c)));
+        }
+        float kl = (float) Math.max(0, Math.min(1, (lLights - 0.05) / 0.40));
+        float kf = (float) Math.max(0, Math.min(1, (lFluid - 0.05) / 0.40));
+        veilLights = 0.25f + 0.50f * kl;
+        veilFluid = SHADE_FLUID + (0.80f - SHADE_FLUID) * kf;
+        invalidate();
+    }
+
+    /** La couleur telle que la rend le filtre du fond fluide (saturation 2,5, puis ×1,18 + 8). */
+    private static int fluidColor(int c) {
+        float r = android.graphics.Color.red(c), g = android.graphics.Color.green(c), b = android.graphics.Color.blue(c);
+        float l = 0.213f * r + 0.715f * g + 0.072f * b, s = 2.5f;
+        return android.graphics.Color.rgb(lift(l + s * (r - l)), lift(l + s * (g - l)), lift(l + s * (b - l)));
+    }
+
+    private static int lift(float v) { return Math.max(0, Math.min(255, Math.round(Math.max(0, Math.min(255, v)) * 1.18f + 8))); }
 
     private float fade() { return Math.min(1f, (System.currentTimeMillis() - changedAt) / 900f); }
 
@@ -108,10 +173,13 @@ public class BackdropView extends View {
 
         float t = fade();
         if (Style.backdropMode(getContext()) == 1 && (cur != null || prev != null)) {
-            // pochette fluide : la pochette fondue, en plusieurs couches qui tournent lentement
-            c.drawColor(Style.mix(colorOr(currentPal()[0], 0), 0xFF000000, 0.45f) | 0xFF000000);
-            if (prevSoft != null && t < 1) drawFluid(c, prevSoft, 1 - t);
-            if (curSoft != null) drawFluid(c, curSoft, t);
+            // pochette fluide : la pochette fondue, en plusieurs couches qui tournent lentement ;
+            // ramenées aux couleurs de la palette, elles forment des nappes qui ne se mélangent pas
+            if (!drawImmiscible(c, t)) {
+                c.drawColor(Style.mix(colorOr(currentPal()[0], 0), 0xFF000000, 0.45f) | 0xFF000000);
+                if (prevSoft != null && t < 1) drawFluid(c, prevSoft, 1 - t);
+                if (curSoft != null) drawFluid(c, curSoft, t);
+            }
         } else drawLights(c, t);
 
         // voile : couleurs en haut, sombre en bas pour les commandes
@@ -130,6 +198,7 @@ public class BackdropView extends View {
             }
             c.drawRect(0, 0, w, h, fluidShade);
         } else c.drawRect(0, 0, w, h, shade);
+        drawVeil(c, w, h);
 
         if (t < 1) postInvalidateOnAnimation();
         else {
@@ -137,6 +206,81 @@ public class BackdropView extends View {
             prevSoft = null;
             if (!playing) lastFrame = 0; // pendant la lecture, l'horloge du lecteur redessine (~30 images/s)
         }
+    }
+
+    /** Voile du haut : palier jusqu'au bas de la barre (insetTop + 60 dp), fondu doux jusqu'à insetTop + 132 dp. */
+    private void drawVeil(Canvas c, float w, float h) {
+        int mode = Style.backdropMode(getContext());
+        boolean fl = mode == 1;
+        float target = fl ? veilFluid : veilLights, base = fl ? SHADE_FLUID : SHADE_LIGHTS;
+        float dp = getResources().getDisplayMetrics().density;
+        // voile du milieu et fond derrière l'onde, visés pour ce mode
+        double lsrc = fl ? lFluid : lLights, gTarget = Style.GROUND_MIN;
+        float bTarget = 0;
+        if (lsrc > 0) {
+            float y = contentTop > 0 ? Math.min(1f, contentTop / h) : 0.6f;
+            double lz = lsrc * Math.pow(1 - shadeAt(fl ? FLUID_POS : SHADE_POS, fl ? FLUID_A : SHADE_A, y), 2.2);
+            bTarget = lz <= Style.GROUND_MAX ? 0 : (float) Math.min(0.85, 1 - Math.pow(Style.GROUND_MAX / lz, 1 / 2.2));
+            gTarget = Math.max(Style.GROUND_MIN, Math.min(Style.GROUND_MAX, lz * Math.pow(1 - bTarget, 2.2)));
+        }
+        // au rythme du fondu du fond (900 ms) ; un changement de mode passe tout de suite à la nouvelle cible
+        if (mode != veilMode || veilA < 0 || veilFrom < 0) {
+            veilMode = mode;
+            veilFrom = target;
+            midFrom = bTarget;
+            groundFrom = gTarget;
+        }
+        float t = fade();
+        veilA = veilFrom + (target - veilFrom) * t;
+        midA = midFrom + (bTarget - midFrom) * t;
+        groundA = groundFrom + (gTarget - groundFrom) * t;
+        Style.ground = groundA;
+        drawMidVeil(c, w, h, dp);
+        // le fond porte déjà un voile en haut (base) : on ajoute juste ce qu'il manque pour atteindre veilA
+        float extra = (veilA - base) / (1f - base);
+        if (extra < 0.004f) return;
+        if (veilH != (int) h || veilInset != insetTop) {
+            veilH = (int) h;
+            veilInset = insetTop;
+            float y1 = insetTop + 60 * dp, y2 = insetTop + 132 * dp, f = y1 / y2;
+            int k = Style.VEIL;
+            veil.setShader(new LinearGradient(0, 0, 0, y2,
+                    new int[]{k, k, Style.alpha(k, 184), Style.alpha(k, 71), Style.alpha(k, 0)},
+                    new float[]{0f, f, f + (1 - f) / 3f, f + 2 * (1 - f) / 3f, 1f}, Shader.TileMode.CLAMP));
+        }
+        veil.setAlpha(Math.round(255 * Math.min(1f, extra)));
+        c.drawRect(0, 0, w, insetTop + 132 * dp, veil);
+    }
+
+    /** Opacité (0 à 1) du voile sombre du fond à la hauteur y (fraction de l'écran), entre ses arrêts. */
+    private static float shadeAt(float[] pos, float[] a, float y) {
+        for (int i = 1; i < pos.length; i++) {
+            if (y <= pos[i]) {
+                float k = (y - pos[i - 1]) / (pos[i] - pos[i - 1]);
+                return (a[i - 1] + (a[i] - a[i - 1]) * Math.max(0f, k)) / 255f;
+            }
+        }
+        return a[a.length - 1] / 255f;
+    }
+
+    /**
+     * Voile du milieu : fondu doux de 96 dp jusqu'au haut du bloc titre, puis palier jusqu'en bas, à l'opacité midA.
+     * Il ne bouge pas avec les lumières et ne respire pas avec le son.
+     */
+    private void drawMidVeil(Canvas c, float w, float h, float dp) {
+        if (contentTop <= 0 || midA < 0.004f) return;
+        float y0 = contentTop - 96 * dp;
+        if (midH != (int) h || midTop != contentTop) {
+            midH = (int) h;
+            midTop = contentTop;
+            float f = Math.min(1f, 96 * dp / Math.max(1f, h - y0));
+            int k = Style.VEIL;
+            midVeil.setShader(new LinearGradient(0, y0, 0, h,
+                    new int[]{Style.alpha(k, 0), Style.alpha(k, 71), Style.alpha(k, 184), k, k},
+                    new float[]{0f, f / 3f, 2 * f / 3f, f, 1f}, Shader.TileMode.CLAMP));
+        }
+        midVeil.setAlpha(Math.round(255 * Math.min(1f, midA)));
+        c.drawRect(0, Math.max(0, y0), w, h, midVeil);
     }
 
     private final Paint fluid = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
@@ -178,6 +322,118 @@ public class BackdropView extends View {
         }
     }
 
+    // ---------- nappes non miscibles (Pochette fluide) ----------
+    /** Largeur du rendu basse résolution ; agrandi avec lissage, il adoucit les bords sans escalier. */
+    private static final int LOW_W = 96;
+    /** Au plus 30 recalculs par seconde ; entre deux, le dernier rendu est redessiné. */
+    private static final long QUANT_MS = 33;
+    /** Largeur de la frontière (fraction de l'écart entre les deux couleurs) et hystérésis (8 %). */
+    private static final float EDGE = 0.25f, KEEP = 1.08f * 1.08f;
+    private Bitmap low;
+    private Canvas lowC;
+    private int[] px;
+    private byte[] idx;
+    private long quantAt;
+    private final Paint lowPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Rect lowSrc = new Rect();
+    /** Les 4 couleurs des nappes (r, g, b) et leurs écarts deux à deux. */
+    private final float[] qr = new float[4], qg = new float[4], qb = new float[4], qd = new float[16];
+    private final int[] qc = new int[4];
+
+    @Override
+    protected void onSizeChanged(int w, int h, int ow, int oh) {
+        super.onSizeChanged(w, h, ow, oh);
+        if (w <= 0 || h <= 0) return;
+        int lh = Math.max(1, Math.round(LOW_W * (float) h / w));
+        // seulement au changement de taille : rien n'est créé pendant le dessin
+        low = Bitmap.createBitmap(LOW_W, lh, Bitmap.Config.ARGB_8888);
+        lowC = new Canvas(low);
+        px = new int[LOW_W * lh];
+        idx = new byte[LOW_W * lh];
+        quantAt = 0;
+    }
+
+    /** Distance RVB pondérée (2, 4, 3), au carré. */
+    private static float dist2(float dr, float dg, float db) { return 2 * dr * dr + 4 * dg * dg + 3 * db * db; }
+
+    /**
+     * Pochette fluide en nappes franches : les couches sont dessinées en petit, chaque pixel prend la plus proche
+     * des 4 couleurs de la palette (fondu court vers la deuxième près de la frontière, liseré plus sombre),
+     * puis le tout est agrandi avec lissage. Faux (rendu habituel) sans palette ou si ses couleurs se confondent.
+     */
+    private boolean drawImmiscible(Canvas c, float t) {
+        if (low == null || pal[0] == 0 && pal[1] == 0 && pal[2] == 0) return false;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - quantAt >= QUANT_MS || quantAt == 0) {
+            // palette des nappes : les 3 couleurs telles que les rend le filtre, plus la plus sombre à 35 %
+            int[] cp = currentPal();
+            int dark = 0;
+            float dl = Float.MAX_VALUE, spread = 0;
+            for (int i = 0; i < 3; i++) {
+                qc[i] = fluidColor(colorOr(cp[i], i));
+                float l = (float) Style.luminance(qc[i]);
+                if (l < dl) { dl = l; dark = qc[i]; }
+            }
+            qc[3] = Style.mix(dark, 0xFF000000, 0.65f) | 0xFF000000;
+            for (int i = 0; i < 4; i++) {
+                qr[i] = android.graphics.Color.red(qc[i]);
+                qg[i] = android.graphics.Color.green(qc[i]);
+                qb[i] = android.graphics.Color.blue(qc[i]);
+            }
+            for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) {
+                qd[i * 4 + j] = (float) Math.sqrt(dist2(qr[i] - qr[j], qg[i] - qg[j], qb[i] - qb[j]));
+                if (i < 3 && j < 3) spread = Math.max(spread, qd[i * 4 + j]);
+            }
+            if (spread < 40) return false;   // couleurs presque identiques : rendu habituel
+            quantAt = now;
+            // les couches, à l'échelle du petit rendu
+            float k = LOW_W / (float) getWidth();
+            lowC.drawColor(Style.mix(colorOr(cp[0], 0), 0xFF000000, 0.45f) | 0xFF000000);
+            lowC.save();
+            lowC.scale(k, k);
+            if (prevSoft != null && t < 1) drawFluid(lowC, prevSoft, 1 - t);
+            if (curSoft != null) drawFluid(lowC, curSoft, t);
+            lowC.restore();
+            int lw = low.getWidth(), lh = low.getHeight();
+            low.getPixels(px, 0, lw, 0, 0, lw, lh);
+            for (int n = 0; n < px.length; n++) {
+                int v = px[n];
+                float r = (v >> 16) & 0xFF, g = (v >> 8) & 0xFF, b = v & 0xFF;
+                int i1 = 0, i2 = 1;
+                float d1 = Float.MAX_VALUE, d2 = Float.MAX_VALUE;
+                for (int j = 0; j < 4; j++) {
+                    float dj = dist2(r - qr[j], g - qg[j], b - qb[j]);
+                    if (dj < d1) { d2 = d1; i2 = i1; d1 = dj; i1 = j; }
+                    else if (dj < d2) { d2 = dj; i2 = j; }
+                }
+                // hystérésis : le pixel garde sa nappe tant que la nouvelle n'est pas nettement plus proche
+                int was = idx[n];
+                if (was != i1) {
+                    float dw = dist2(r - qr[was], g - qg[was], b - qb[was]);
+                    if (dw <= d1 * KEEP) { i2 = i1; d2 = d1; i1 = was; d1 = dw; }
+                }
+                idx[n] = (byte) i1;
+                float e = (float) Math.sqrt(d2) - (float) Math.sqrt(d1);
+                float m = EDGE * qd[i1 * 4 + i2];
+                float cr = qr[i1], cg = qg[i1], cb = qb[i1];
+                if (m > 0 && e < m) {
+                    // fondu vers la deuxième nappe : 50 % sur la frontière, 0 % à l'écart m (smoothstep)
+                    float x = Math.max(0f, e / m), f = 0.5f * (1f - x * x * (3 - 2 * x));
+                    cr += (qr[i2] - cr) * f;
+                    cg += (qg[i2] - cg) * f;
+                    cb += (qb[i2] - cb) * f;
+                    if (e < m / 3) { cr *= 0.85f; cg *= 0.85f; cb *= 0.85f; }   // liseré, comme un ménisque
+                }
+                px[n] = 0xFF000000 | ((int) cr << 16) | ((int) cg << 8) | (int) cb;
+            }
+            low.setPixels(px, 0, lw, 0, 0, lw, lh);
+        }
+        lowSrc.set(0, 0, low.getWidth(), low.getHeight());
+        dst.set(0, 0, getWidth(), getHeight());
+        c.drawBitmap(low, lowSrc, dst, lowPaint);
+        return true;
+    }
+
     private void drawLights(Canvas c, float t) {
         float w = getWidth(), h = getHeight();
         c.drawColor(Style.BG);
@@ -203,7 +459,7 @@ public class BackdropView extends View {
             int col = cp[i];
             // une lumière noire ne se verrait pas : elle devient un gris profond
             android.graphics.Color.colorToHSV(col, hv);
-            if (hv[2] < 0.3f) col = 0xFF3A3A44;
+            if (hv[2] < 0.3f) col = Style.DARK_LIGHT;
             int a0 = Math.min(0xFF, Math.round((i == 0 ? 0xD8 : 0xC8) * (0.85f + 0.15f * level + 0.2f * kick)));
             // une seule image de lumière (niveaux de gris), teintée par la couleur du pinceau : rien à créer par image
             blob.setColor(Style.alpha(col, a0));

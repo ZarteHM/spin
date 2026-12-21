@@ -52,6 +52,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         @Override public void run() {
             animateAccent();
             refreshNowPlaying();
+            refreshStates();
             refreshKeys();
             // la bibliothèque couvre le lecteur : on ne redessine rien dessous
             if (!playerHidden) {
@@ -81,7 +82,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
 
         player = Player.init(this);
         engine = player.engine;
-        Style.accent = Style.targetAccent(this, player.coverAccent);
+        lastSkipped = player.skipped;
+        Style.setAccent(this, Style.targetAccent(this, player.coverAccent));
 
         FrameLayout frame = new FrameLayout(this);
         // le fond peint déjà tout l'écran : ni fond de fenêtre ni fond de cadre en dessous (deux couches de moins par image)
@@ -91,32 +93,38 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         backdrop.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         frame.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
 
-        LinearLayout root = new LinearLayout(this);
+        // la colonne choisit sa disposition d'après la place qui reste au disque (B2)
+        LinearLayout root = new PlayerColumn(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setClipToPadding(false);
 
         // barre du haut : bibliothèque, contexte, menu
-        LinearLayout top = new LinearLayout(this);
+        LinearLayout top = topBar = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(dp(8), 0, dp(8), 0);
         IconButton down = new IconButton(this, R.drawable.ic_library, 24, "Bibliothèque");
-        down.setOnClickListener(v -> openLibrary(library.tab() == LibraryPanel.T_QUEUE ? LibraryPanel.T_HOME : -1));
+        down.setOnClickListener(v -> openLibraryFromPlayer());
         top.addView(down, new LinearLayout.LayoutParams(dp(48), dp(48)));
         LinearLayout ctx = new LinearLayout(this);
         ctx.setOrientation(LinearLayout.VERTICAL);
         ctx.setGravity(Gravity.CENTER);
-        TextView lbl = new TextView(this);
-        lbl.setText("EN LECTURE");
+        TextView lbl = stateView = new TextView(this);
+        // « EN LECTURE », « EN PAUSE », « FIN DE LA FILE » : suit l'état (refreshStates)
+        lbl.setVisibility(View.INVISIBLE);   // place gardée : la barre ne grandit pas quand un morceau arrive
         lbl.setTextSize(10.5f);
+        lbl.setSingleLine(true);
+        lbl.setEllipsize(TextUtils.TruncateAt.END);
         lbl.setLetterSpacing(0.18f);
         lbl.setTypeface(Style.medium());
-        lbl.setTextColor(Style.TEXT3);
+        lbl.setTextColor(Style.TEXT2);
+        lbl.setShadowLayer(4 * dp, 0, dp, Style.SHADOW);
         lbl.setGravity(Gravity.CENTER);
         ctx.addView(lbl, new LinearLayout.LayoutParams(-2, -2));
         contextView = new TextView(this);
         contextView.setTextSize(13);
         contextView.setTypeface(Style.medium());
-        contextView.setTextColor(Style.TEXT2);
+        contextView.setTextColor(Style.TEXT);
+        contextView.setShadowLayer(4 * dp, 0, dp, Style.SHADOW);
         contextView.setSingleLine(true);
         contextView.setEllipsize(TextUtils.TruncateAt.END);
         contextView.setGravity(Gravity.CENTER);
@@ -126,18 +134,36 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         IconButton more = new IconButton(this, R.drawable.ic_more, 24, "Menu de Spin v" + appVersion());
         more.setOnClickListener(v -> showMenu());
         top.addView(more, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        root.addView(top, new LinearLayout.LayoutParams(-1, dp(56)));
+        top.setMinimumHeight(dp(48));   // minimum et non hauteur fixe : grande police
+        root.addView(top, new LinearLayout.LayoutParams(-1, -2));
 
-        // le disque
+        // place en trop (grands écrans) : au-dessus du disque, la colonne reste en bas ; sans disque, le reste se centre
+        spaceTop = new View(this);
+        root.addView(spaceTop, new LinearLayout.LayoutParams(-1, 0, 1));
+        // le disque, dans un carré posé par applyLayout (largeur − 2 × 12 dp) ;
+        // quand la place manque, ⌄ et ⋮ viennent dans ses coins (la barre du haut se pose sur le disque)
+        FrameLayout box = discBox = new FrameLayout(this);
         disc = new DiscView(this, engine, this::play);
-        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-1, 0, 1);
-        dl.setMargins(dp(12), dp(4), dp(12), 0);
-        root.addView(disc, dl);
+        box.addView(disc, new FrameLayout.LayoutParams(-1, -1));
+        cornerLib = new IconButton(this, R.drawable.ic_library, 24, "Bibliothèque");
+        cornerLib.setShadow(true);
+        cornerLib.setOnClickListener(v -> openLibraryFromPlayer());
+        cornerLib.setVisibility(View.GONE);
+        box.addView(cornerLib, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.START));
+        cornerMore = new IconButton(this, R.drawable.ic_more, 24, "Menu de Spin v" + appVersion());
+        cornerMore.setShadow(true);
+        cornerMore.setOnClickListener(v -> showMenu());
+        cornerMore.setVisibility(View.GONE);
+        box.addView(cornerMore, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END));
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-1, 0);
+        dl.gravity = Gravity.CENTER_HORIZONTAL;
+        root.addView(box, dl);
 
         // titre et artiste
-        LinearLayout info = new LinearLayout(this);
+        // glisser vers le haut sur ce bloc ouvre la bibliothèque (ni le disque, ni l'onde, ni les commandes)
+        LinearLayout info = new SwipeUpBlock(this);
         info.setOrientation(LinearLayout.VERTICAL);
-        info.setPadding(dp(28), dp(12), dp(28), 0);
+        info.setPadding(dp(28), dp(8), dp(28), 0);   // écart disque / titre : posé par applyLayout
         titleView = new TextView(this);
         titleView.setTextSize(23);
         titleView.setTypeface(Style.bold());
@@ -147,6 +173,9 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         titleView.setMarqueeRepeatLimit(-1);
         titleView.setHorizontalFadingEdgeEnabled(true);
         titleView.setSelected(true);
+        // touchable sur toute la hauteur de la rangée (48 dp, comme le cœur) : la rangée ne grandit pas
+        titleView.setMinHeight(dp(48));
+        titleView.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         // titre + cœur sur la même ligne
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -160,9 +189,9 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         artistView.setTextColor(Style.TEXT2);
         artistView.setSingleLine(true);
         artistView.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, -2);
-        al.topMargin = dp(2);
-        info.addView(artistView, al);
+        // toute la ligne est touchable, sur 48 dp ; elle partage sa ligne avec les pastilles (ajoutée plus bas)
+        artistView.setMinHeight(dp(48));
+        artistView.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         // titre → l'album, artiste → sa page
         titleView.setOnClickListener(v -> { if (!openAlbumOf(player.current())) openLibrary(LibraryPanel.T_QUEUE); });
         artistView.setOnClickListener(v -> {
@@ -172,10 +201,29 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         titleView.setBackground(Style.ripple(null, dp(8)));
         artistView.setBackground(Style.ripple(null, dp(8)));
         // qualité du fichier et DJ en cours
-        LinearLayout chips = new LinearLayout(this);
+        ChipRow chips = chipRow = new ChipRow(this);
         chips.setGravity(Gravity.CENTER_VERTICAL);
+        // lecture à l'envers : signalée en premier, la toucher remet à l'endroit (même gabarit que la pastille DJ)
+        revChip = chip(Style.TEXT, Style.SURFACE2);
+        revChip.setText("◂ À rebours");
+        revChip.setTextSize(12);
+        revChip.setGravity(Gravity.CENTER);
+        revChip.setMinHeight(dp(48));
+        revChip.setMinWidth(dp(48));
+        revChip.setContentDescription("Lecture à rebours : toucher pour remettre à l'endroit");
+        revChip.setOnClickListener(v -> {
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
+            setReverse(false);
+        });
+        // artiste à gauche (poids 1, au moins 96 dp), puis À rebours, qualité, HI-RES, DJ, 6 dp entre eux
+        chips.addView(artistView, new LinearLayout.LayoutParams(0, -1, 1));
+        LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-2, -2);
+        rl.leftMargin = dp(6);
+        chips.addView(revChip, rl);
         qualityView = chip(Style.TEXT2, Style.SURFACE2);
-        chips.addView(qualityView);
+        LinearLayout.LayoutParams ql = new LinearLayout.LayoutParams(-2, -2);
+        ql.leftMargin = dp(6);
+        chips.addView(qualityView, ql);
         hiResView = chip(0xFF101014, 0xFFE8C46A);
         hiResView.setText("HI-RES");
         hiResView.setTypeface(Style.black());
@@ -184,6 +232,12 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         hl.leftMargin = dp(6);
         chips.addView(hiResView, hl);
         djView = chip(Style.TEXT, Style.SURFACE2);
+        // pastille DJ : dessin de 28 dp dans une vue de 48 dp
+        djView.setTextSize(12);
+        djView.setGravity(Gravity.CENTER);
+        djView.setMinHeight(dp(48));
+        djView.setMinWidth(dp(48));
+        djView.setEllipsize(TextUtils.TruncateAt.END);   // si même à côté d'À rebours elle ne tient pas : « DJ · Plon… »
         djView.setOnClickListener(v -> new Sheet(this).title("DJ « " + DJ.NAMES[Math.max(0, player.dj)] + " »",
                         "Il prolonge la file tout seul, à partir de votre bibliothèque")
                 .add(R.drawable.ic_dj, "Changer de DJ", () -> library.djMenu(player.current()))
@@ -192,21 +246,45 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         LinearLayout.LayoutParams jl = new LinearLayout.LayoutParams(-2, -2);
         jl.leftMargin = dp(6);
         chips.addView(djView, jl);
-        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
-        cl.topMargin = dp(10);
-        info.addView(chips, cl);
+        // hauteur réservée fixe (48 dp, plus à grande police) : une pastille qui arrive ne bouge pas le disque
+        info.addView(chips, new LinearLayout.LayoutParams(-1, Math.max(dp(48), revChip.getLineHeight() + dp(32))));
+        // sous la ligne artiste, seulement quand il y a lieu : les actions de fin de file, ou le bandeau d'erreur
+        FrameLayout slot = new FrameLayout(this);
+        endRow = new LinearLayout(this);
+        endRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView replay = endPill("Rejouer la file", R.drawable.ic_refresh);
+        replay.setOnClickListener(v -> {
+            if (engine.reverse) setReverse(false);   // à l'envers, la file repartirait aussitôt à sa fin
+            player.replay();
+        });
+        endRow.addView(replay, new LinearLayout.LayoutParams(-2, -2));
+        TextView djGo = endPill("Lancer un DJ", R.drawable.ic_dj);
+        djGo.setOnClickListener(v -> library.djMenu(player.current()));
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-2, -2);
+        gl.leftMargin = dp(8);
+        endRow.addView(djGo, gl);
+        endRow.setVisibility(View.GONE);
+        endRow.setMinimumHeight(dp(48));
+        slot.addView(endRow, new FrameLayout.LayoutParams(-1, -2));
+        banner = new ErrorBanner(this);
+        banner.setOnAction(this::bannerAction);
+        slot.addView(banner, new FrameLayout.LayoutParams(-1, -2));
+        slot.setVisibility(View.GONE);
+        stateRow = slot;
+        info.addView(slot, new LinearLayout.LayoutParams(-1, -2));
         root.addView(info, new LinearLayout.LayoutParams(-1, -2));
+        infoBlock = info;
 
         // l'onde
         wave = new WaveSeekView(this, player);
+        // hauteur et marge posées par applyLayout (68 dp au moins, plus à grande police)
         LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, dp(68));
-        wl.setMargins(dp(28), dp(16), dp(28), 0);
+        wl.setMargins(dp(28), dp(8), dp(28), 0);
         root.addView(wave, wl);
 
         // transport
         LinearLayout tr = new LinearLayout(this);
         tr.setGravity(Gravity.CENTER);
-        tr.setPadding(dp(16), 0, dp(16), 0);
         shufBtn = new IconButton(this, R.drawable.ic_shuffle, 24, "Aléatoire");
         shufBtn.setOnClickListener(v -> { player.setShuffle(!player.shuffle); toast(player.shuffle ? "Aléatoire" : "Dans l'ordre"); });
         prevBtn = new IconButton(this, R.drawable.ic_prev, 34, "Précédent");
@@ -220,16 +298,54 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             player.cycleRepeat();
             toast(player.repeat == Player.REPEAT_ALL ? "Répéter la file" : player.repeat == Player.REPEAT_ONE ? "Répéter ce morceau" : "Sans répétition");
         });
+        shufBtn.setColor(Style.TEXT2);
+        repBtn.setColor(Style.TEXT2);
         tr.addView(shufBtn, new LinearLayout.LayoutParams(0, dp(56), 1));
         tr.addView(prevBtn, new LinearLayout.LayoutParams(0, dp(64), 1));
-        tr.addView(playBtn, new LinearLayout.LayoutParams(dp(96), dp(96)));
+        // le bouton lecture déborde de sa place de PlayButton.HALO dp (marges négatives) : son halo n'est pas coupé
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(dp(96) + 2 * dp(PlayButton.HALO), dp(96) + 2 * dp(PlayButton.HALO));
+        pl.setMargins(-dp(PlayButton.HALO), -dp(PlayButton.HALO), -dp(PlayButton.HALO), -dp(PlayButton.HALO));
+        tr.addView(playBtn, pl);
         tr.addView(nextBtn, new LinearLayout.LayoutParams(0, dp(64), 1));
         tr.addView(repBtn, new LinearLayout.LayoutParams(0, dp(56), 1));
-        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
-        tl.topMargin = dp(6);
-        root.addView(tr, tl);
+        // la rangée a la même marge en haut et en bas, rendue par des marges négatives : même place dans la colonne
+        tr.setPadding(dp(16), dp(PlayButton.HALO), dp(16), dp(PlayButton.HALO));
+        LinearLayout.LayoutParams trl = new LinearLayout.LayoutParams(-1, -2);
+        trl.setMargins(0, -dp(PlayButton.HALO), 0, -dp(PlayButton.HALO));
+        root.addView(tr, trl);
 
-        // vitesse, sens, effets, file
+        // « À suivre » : seulement quand le disque garde toute sa place (étape 1 de applyLayout)
+        nextRow = new LinearLayout(this);
+        nextRow.setGravity(Gravity.CENTER);
+        nextRow.setMinimumHeight(dp(48));
+        nextRow.setPadding(dp(8), 0, dp(8), 0);
+        nextRow.setBackground(Style.ripple(null, dp(12)));
+        TextView nl = new TextView(this);
+        nl.setText("À suivre");
+        nl.setTextSize(13);
+        nl.setTypeface(Style.medium());
+        nl.setTextColor(Style.TEXT2);
+        nl.setSingleLine(true);
+        nextRow.addView(nl, new LinearLayout.LayoutParams(-2, -2));
+        nextText = new TextView(this);
+        nextText.setTextSize(13);
+        nextText.setTypeface(Style.regular());
+        nextText.setTextColor(Style.TEXT2);
+        nextText.setSingleLine(true);
+        nextText.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams ntl = new LinearLayout.LayoutParams(-2, -2);
+        ntl.leftMargin = dp(5);
+        nextRow.addView(nextText, ntl);
+        nextRow.setOnClickListener(v -> openLibrary(LibraryPanel.T_QUEUE));
+        nextRow.setVisibility(View.GONE);
+        LinearLayout.LayoutParams nrl = new LinearLayout.LayoutParams(-1, -2);
+        nrl.setMargins(dp(28), 0, dp(28), 0);
+        root.addView(nextRow, nrl);
+        spaceBottom = new View(this);
+        spaceBottom.setVisibility(View.GONE);
+        root.addView(spaceBottom, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        // vitesse, sens · effets, file, bibliothèque (le plus à droite : sous le pouce)
         LinearLayout bottom = new LinearLayout(this);
         bottom.setGravity(Gravity.CENTER_VERTICAL);
         bottom.setPadding(dp(24), 0, dp(16), 0);
@@ -238,28 +354,49 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         speedPill.setTypeface(Style.medium());
         speedPill.setFontFeatureSettings("tnum");
         speedPill.setGravity(Gravity.CENTER);
-        speedPill.setPadding(dp(14), 0, dp(14), 0);
-        speedPill.setBackground(Style.round(0x1AFFFFFF, dp(16)));
+        // vue de 48 dp, pilule dessinée de 40 dp (4 dp de marge en haut et en bas)
+        speedPill.setBackground(new android.graphics.drawable.InsetDrawable(
+                Style.ripple(Style.round(Style.FILL, dp(20)), dp(20)), 0, dp(4), 0, dp(4)));
+        speedPill.setPadding(dp(14), 0, dp(14), 0);   // après le fond : l'encart remplace les marges internes
+        speedPill.setMinHeight(dp(48));
+        speedPill.setMinWidth(dp(64));
         speedPill.setContentDescription("Vitesse : toucher pour changer, glisser pour régler, appui long pour revenir à 1");
         varispeed(speedPill);
-        bottom.addView(speedPill, new LinearLayout.LayoutParams(-2, dp(32)));
-        bottom.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        // Android 10+ : la pastille n'est pas prise par le geste Retour du bord gauche
+        if (Build.VERSION.SDK_INT >= 29)
+            speedPill.addOnLayoutChangeListener((v, l, t, r, btm, ol, ot, or, ob) ->
+                    v.setSystemGestureExclusionRects(java.util.Collections.singletonList(new android.graphics.Rect(0, 0, r - l, btm - t))));
+        LinearLayout.LayoutParams spl = new LinearLayout.LayoutParams(-2, -2);
+        spl.rightMargin = dp(4);
+        bottom.addView(speedPill, spl);
         revBtn = new IconButton(this, R.drawable.ic_reverse, 22, "Lecture à l'envers");
-        revBtn.setOnClickListener(v -> { engine.reverse = !engine.reverse; toast(engine.reverse ? "À l'envers" : "À l'endroit"); });
+        revBtn.setOnClickListener(v -> setReverse(!engine.reverse));
         fxBtn = new IconButton(this, R.drawable.ic_tune, 22, "Effets de bande");
         fxBtn.setOnClickListener(v -> showFx(true));
         queueBtn = new IconButton(this, R.drawable.ic_queue, 22, "File d'attente");
         queueBtn.setOnClickListener(v -> openLibrary(LibraryPanel.T_QUEUE));
-        for (IconButton ib : new IconButton[]{revBtn, fxBtn, queueBtn}) {
+        IconButton libBtn = new IconButton(this, R.drawable.ic_library, 22, "Bibliothèque");
+        libBtn.setOnClickListener(v -> openLibraryFromPlayer());
+        // À l'envers reste près de la vitesse, loin de la file : plus d'inversion par erreur
+        bottomKeys = new IconButton[]{revBtn, fxBtn, queueBtn, libBtn};
+        for (IconButton ib : new IconButton[]{revBtn, null, fxBtn, queueBtn, libBtn}) {
+            if (ib == null) { bottom.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1)); continue; }
             ib.setColor(Style.TEXT2);
             bottom.addView(ib, new LinearLayout.LayoutParams(dp(52), dp(52)));
         }
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
         bl.setMargins(0, dp(4), 0, dp(12));
         root.addView(bottom, bl);
+        bottomRow = bottom;
 
         frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
         playerRoot = root;
+
+        // le voile du milieu du fond se cale sur le haut du bloc titre (toutes dispositions, avec ou sans disque)
+        View.OnLayoutChangeListener place = (v, l, t, r, btm, ol, ot, or, ob) -> {
+            backdrop.setContentTop(root.getTop() + infoBlock.getTop() - backdrop.getTop());
+        };
+        infoBlock.addOnLayoutChangeListener(place);
 
         // panneau des effets
         scrim = new View(this);
@@ -281,6 +418,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             root.setPadding(0, insetTop + dp(4), 0, insetBottom);
             fxSheet.setPadding(dp(16), dp(8), dp(16), insetBottom + dp(16));
             library.setInsets(insetTop, insetBottom);
+            backdrop.setInsetTop(insetTop);
             return ins.consumeSystemWindowInsets();
         });
         setContentView(frame);
@@ -300,19 +438,30 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     private void animateAccent() {
         int target = Style.targetAccent(this, player.coverAccent);
         int cur = Style.accent;
-        if (cur == target) return;
+        if (cur == target) {
+            // l'accent n'a pas bougé mais le mode a pu changer (Noir : encre blanche)
+            int ink = Style.accentInk;
+            Style.setAccent(this, cur);
+            if (ink != Style.accentInk) invalidateAccent();
+            return;
+        }
         int next = Style.mix(cur, target, 0.14f);
         if (next == cur || Math.abs(android.graphics.Color.red(next) - android.graphics.Color.red(target))
                 + Math.abs(android.graphics.Color.green(next) - android.graphics.Color.green(target))
                 + Math.abs(android.graphics.Color.blue(next) - android.graphics.Color.blue(target)) < 6) next = target;
-        Style.accent = next;
+        Style.setAccent(this, next);
+        invalidateAccent();
+    }
+
+    private void invalidateAccent() {
         disc.invalidate();
         playBtn.invalidate();
         backdrop.invalidate();
         for (IconButton ib : new IconButton[]{shufBtn, repBtn, revBtn, fxBtn}) ib.invalidate();
     }
 
-    private TextView qualityView, hiResView, djView;
+    private TextView qualityView, hiResView, djView, revChip;
+    private int revAccent;
     private IconButton likeBtn;
     private int lastLikes = -1;
     private String lastLikeKey;
@@ -380,9 +529,10 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         if (!q.equals(lastQuality)) {
             lastQuality = q;
             qualityView.setText(q);
-            qualityView.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
-            boolean hi = tp != null && tp.lossless && (tp.srcRate > 48000 || tp.srcBits > 16);
-            hiResView.setVisibility(hi ? View.VISIBLE : View.GONE);
+            // la rangée décide de ce qui tient (qualité d'abord masquée, puis HI-RES)
+            chipRow.wantQuality = !q.isEmpty();
+            chipRow.wantHiRes = tp != null && tp.lossless && (tp.srcRate > 48000 || tp.srcBits > 16);
+            chipRow.requestLayout();
         }
         String dj = player.dj >= 0 ? "DJ · " + DJ.NAMES[player.dj] : "";
         if (!dj.equals(lastDj)) {
@@ -390,11 +540,178 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             djView.setText(dj);
             djView.setVisibility(dj.isEmpty() ? View.GONE : View.VISIBLE);
         }
-        if (djAccent != Style.accent && djView.getVisibility() == View.VISIBLE) {
-            djAccent = Style.accent;
-            djView.setTextColor(Style.accent);
-            djView.setBackground(Style.round(Style.alpha(Style.accent, 0x26), dp(8)));
+        if (djAccent != Style.accentInk && djView.getVisibility() == View.VISIBLE) {
+            djAccent = Style.accentInk;
+            djView.setTextColor(Style.TEXT);   // texte blanc sur une teinte d'accent
+            djView.setBackground(new android.graphics.drawable.InsetDrawable(
+                    Style.ripple(Style.round(Style.alpha(Style.accentInk, 0x33), dp(14)), dp(14)), 0, dp(10), 0, dp(10)));
+            djView.setPadding(dp(10), dp(16), dp(10), dp(16));   // 10 dp d'encart + 6 dp dans la pastille
         } else if (djView.getVisibility() != View.VISIBLE) djAccent = 0;
+    }
+
+    // ---------- états du lecteur : pause, fin de file, chargement, erreur ----------
+    private TextView stateView;
+    private LinearLayout endRow;
+    private View stateRow, infoBlock;
+    private ErrorBanner banner;
+    private String stateText;
+    /** Bande dont l'erreur a été traitée par l'action du bandeau : il ne revient pas pour elle. */
+    private Tape bannerDone;
+    /** Chargement en lecture : depuis quand, et pour quelle bande (15 s → « Chargement trop long »). */
+    private long loadingSince;
+    private Tape loadingTape, slowDone;
+    private boolean lastEnded;
+    private int lastSkipped;
+
+    /** Pilule de fin de file : 40 dp dessinés dans une vue de 48 dp, style discret des pilules de la bibliothèque. */
+    private TextView endPill(String text, int icon) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(14);
+        t.setTypeface(Style.medium());
+        t.setTextColor(Style.TEXT);
+        t.setSingleLine(true);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(new android.graphics.drawable.InsetDrawable(
+                Style.ripple(Style.round(Style.SURFACE2, dp(20)), dp(20)), 0, dp(4), 0, dp(4)));
+        t.setPadding(dp(14), 0, dp(16), 0);   // après le fond : l'encart remplace les marges internes
+        // vue de 48 dp (pilule visible de 40 dp dans l'encart), plus haute si la police grandit
+        t.setMinHeight(Math.max(dp(48), t.getLineHeight() + dp(16)));
+        android.graphics.drawable.Drawable ic = getDrawable(icon).mutate();
+        ic.setTint(Style.TEXT);
+        ic.setBounds(0, 0, dp(18), dp(18));
+        t.setCompoundDrawables(ic, null, null, null);
+        t.setCompoundDrawablePadding(dp(8));
+        return t;
+    }
+
+    /** Fondu de 150 ms vers visible ou caché (la place reste réservée : rien ne bouge autour). */
+    private static void fade(View v, boolean show) {
+        boolean shown = v.getVisibility() == View.VISIBLE && v.getTag() == null;
+        if (show == shown) return;
+        v.animate().cancel();
+        if (show) {
+            v.setTag(null);
+            if (v.getVisibility() != View.VISIBLE) { v.setAlpha(0f); v.setVisibility(View.VISIBLE); }
+            v.animate().alpha(1f).setDuration(150).start();
+        } else {
+            v.setTag("sortie");
+            v.animate().alpha(0f).setDuration(150).withEndAction(() -> {
+                v.setVisibility(View.INVISIBLE);
+                v.setTag(null);
+            }).start();
+        }
+    }
+
+    private void bannerAction(int a) {
+        Tape t = engine.tape();
+        bannerDone = t;
+        slowDone = t;
+        banner.hide();
+        if (a == ErrorBanner.NEXT) { disc.stopSpin(); player.next(); }
+        else if (a == ErrorBanner.SOURCES) openLibrary(LibraryPanel.T_SOURCES);   // Retour revient au lecteur
+        else player.retry();
+    }
+
+    /** Étiquette du haut, fin de file, bandeau d'erreur et délai de chargement : appelé à chaque tour. */
+    private void refreshStates() {
+        if (engine.hitStart) { engine.hitStart = false; player.ended = true; }
+        if (player.playing()) player.ended = false;
+        Track cur = player.current();
+        Tape tp = engine.tape();
+        boolean ended = player.ended && cur != null;
+        if (ended != lastEnded) { lastEnded = ended; refreshUpNext(); }   // « À suivre » vide en fin de file
+
+        // chargement en lecture depuis 15 s : « Chargement trop long »
+        boolean loading = player.playing() && tp != null && tp.error == null && (engine.starving || tp.decoded == 0);
+        long now = android.os.SystemClock.uptimeMillis();
+        if (!loading || tp != loadingTape) { loadingTape = loading ? tp : null; loadingSince = now; }
+        if (!loading && slowDone == tp) slowDone = null;   // les données sont arrivées : un nouveau retard pourra se signaler
+        boolean slow = loading && now - loadingSince >= 15000 && slowDone != tp;
+
+        // erreur de la bande en cours (classée par le décodeur), tant que son action n'a pas été faite
+        boolean failed = !ended && tp != null && tp.error != null && tp.done && tp != bannerDone;   // la fin de file remplace le bandeau
+        banner.refreshInk();
+        if (failed) banner.show(tp.fail, cur);
+        else if (slow) banner.show(ErrorBanner.SLOW, cur);
+        else banner.hide();
+        if (tp != bannerDone) bannerDone = null;   // autre bande (Réessayer, autre morceau) : le bandeau pourra revenir
+        boolean bannerUp = failed || slow;
+        wave.setErrorShown(bannerUp);
+        wave.setEnded(ended && !bannerUp);
+
+        // étiquette : EN LECTURE, EN PAUSE, FIN DE LA FILE ; masquée sans morceau ou pendant une erreur (le bandeau parle) ;
+        // fondu enchaîné de 150 ms
+        String s = cur == null || bannerUp ? null : ended ? "FIN DE LA FILE" : player.playing() ? "EN LECTURE" : "EN PAUSE";
+        if (!java.util.Objects.equals(s, stateText)) {
+            boolean first = stateText == null;
+            stateText = s;
+            stateView.animate().cancel();
+            if (s == null || compactTop) {
+                // sans morceau : masquée, place gardée ; disposition compacte : pas d'étiquette du tout
+                stateView.setText(s != null ? s : "");
+                stateView.setAlpha(1f);
+                stateView.setVisibility(compactTop ? View.GONE : View.INVISIBLE);
+            } else if (first || stateView.getVisibility() != View.VISIBLE) {
+                stateView.setText(s);
+                stateView.setAlpha(1f);
+                stateView.setVisibility(View.VISIBLE);
+            } else {
+                stateView.animate().alpha(0f).setDuration(75).withEndAction(() -> {
+                    stateView.setText(stateText != null ? stateText : "");
+                    stateView.animate().alpha(1f).setDuration(75).start();
+                }).start();
+            }
+        }
+
+        // sous la ligne artiste : les actions de fin de file, ou le bandeau ; la colonne refait sa disposition
+        // (la place vient d'abord de la place en trop au-dessus du disque)
+        fade(endRow, ended && !bannerUp);
+        setShown(stateRow, ended || bannerUp);
+
+        // morceau illisible sauté de lui-même : un mot bref, sans message technique
+        int sk = player.skipped;
+        if (sk != lastSkipped) {
+            lastSkipped = sk;
+            int f = player.skippedFail;
+            wave.flash(f == Tape.FAIL_MISSING ? "Fichier introuvable, morceau suivant"
+                    : f == Tape.FAIL_FORMAT ? "Format non pris en charge, morceau suivant"
+                    : "Illisible, morceau suivant", 2000);
+        }
+    }
+
+    /** Sens de lecture : pas de toast, un mot bref au centre de l'onde ; la pastille suit dans refreshReverse. */
+    private void setReverse(boolean on) {
+        if (engine.reverse == on) return;
+        engine.reverse = on;
+        wave.flash(on ? "À REBOURS" : "À L'ENDROIT", 1500);
+        refreshReverse();
+    }
+
+    /** Pastille « À rebours » : visible tant que la lecture est inversée, disparaît en 150 ms. */
+    private void refreshReverse() {
+        boolean on = engine.reverse;
+        boolean shown = revChip.getVisibility() == View.VISIBLE && revChip.getTag() == null;
+        if (on && !shown) {
+            revChip.animate().cancel();
+            revChip.setTag(null);
+            revChip.setAlpha(1f);
+            revChip.setVisibility(View.VISIBLE);
+        } else if (!on && shown) {
+            revChip.setTag("sortie");
+            revChip.animate().alpha(0f).setDuration(150).withEndAction(() -> {
+                revChip.setVisibility(View.GONE);
+                revChip.setTag(null);
+                revChip.setAlpha(1f);
+            }).start();
+        }
+        if (revAccent != Style.accentInk) {
+            revAccent = Style.accentInk;
+            revChip.setTextColor(Style.TEXT);   // texte blanc sur une teinte d'accent
+            revChip.setBackground(new android.graphics.drawable.InsetDrawable(
+                    Style.ripple(Style.round(Style.alpha(Style.accentInk, 0x33), dp(14)), dp(14)), 0, dp(10), 0, dp(10)));
+            revChip.setPadding(dp(10), dp(16), dp(10), dp(16));   // 10 dp d'encart + 6 dp dans la pastille
+        }
     }
 
     /** Ouvre la bibliothèque sur l'album du morceau. */
@@ -409,20 +726,212 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         refreshLike();
         if (player.version == lastVersion) return;
         lastVersion = player.version;
+        refreshUpNext();
         Track t = player.current();
         backdrop.setImage(player.backdrop, player.palette);
         disc.invalidate();
         if (t == null) {
             titleView.setText("Rien en lecture");
-            artistView.setText("Choisissez un album dans la bibliothèque");
+            artistLine = "Choisissez un album dans la bibliothèque";
+            albumLine = null;
+            setArtistLine();
             contextView.setText("Spin");
             return;
         }
         if (!t.title.contentEquals(titleView.getText())) titleView.setText(t.title);
-        artistView.setText(t.artist != null && !t.artist.isEmpty() ? t.artist : "Artiste inconnu");
+        artistLine = t.artist != null && !t.artist.isEmpty() ? t.artist : "Artiste inconnu";
+        albumLine = t.album != null && !t.album.isEmpty() ? t.album : null;
+        setArtistLine();
         String src = t.kind == Track.JELLYFIN ? "Jellyfin" : t.kind == Track.PLEX ? "Plex" : null;
         String alb = t.album != null && !t.album.isEmpty() ? t.album : null;
+        // téléchargé : la flèche dit qu'il se lit sans réseau
+        Tape tp = engine.tape();
+        if (src != null && tp != null && tp.track == t && tp.offline) src += "  ·  ↓";
         contextView.setText(alb != null ? alb + (src != null ? "  ·  " + src : "") : src != null ? src : "Mes fichiers");
+    }
+
+    // ---------- disposition : grand vinyle, commandes en bas (lecteur-disposition.md) ----------
+    /**
+     * Étape de repli (§3) : 1 normale avec « À suivre », 2 sans « À suivre », 3 écarts à 0, 4 onde de 48 dp,
+     * 5 commandes de 72 dp, 6 barre du haut posée sur le disque, 7 disque réduit, 8 sans disque.
+     */
+    private int layoutStep = -1;
+    private boolean compactTop;
+    private LinearLayout topBar, bottomRow, nextRow;
+    private ChipRow chipRow;
+    private View spaceTop, spaceBottom;
+    private FrameLayout discBox;
+    private IconButton cornerLib, cornerMore;
+    private IconButton[] bottomKeys;
+    private TextView nextText;
+    private String upNextText;
+    /** Artiste et album du morceau : l'album passe sur la ligne artiste quand la barre du haut est sur le disque. */
+    private String artistLine = "", albumLine;
+
+    /**
+     * Colonne du lecteur : à chaque changement de taille (écran partagé, pliable, barres système, police) ou quand
+     * la rangée sous l'artiste apparaît, part de la disposition normale et replie étape par étape jusqu'à ce que
+     * le carré du disque (largeur − 2 × 12 dp) tienne ; la place en trop va au-dessus du disque.
+     * Rien n'est rejoué tant que rien ne change : pas de sursaut du vinyle pendant un morceau.
+     */
+    private final class PlayerColumn extends LinearLayout {
+        private int lastW = -1, lastH = -1;
+        private boolean lastState;
+
+        PlayerColumn(android.content.Context c) { super(c); }
+
+        /** Hauteur prise par tout sauf le disque et la place en trop. */
+        private int others(int ws) {
+            super.onMeasure(ws, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+            return getMeasuredHeight() - getPaddingTop() - getPaddingBottom();
+        }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            int w = MeasureSpec.getSize(ws), hh = MeasureSpec.getSize(hs) - getPaddingTop() - getPaddingBottom();
+            boolean st = stateRow.getVisibility() == View.VISIBLE;
+            if (w != lastW || hh != lastH || st != lastState || layoutStep < 0) {
+                lastW = w; lastH = hh; lastState = st;
+                int full = w - getPaddingLeft() - getPaddingRight() - dp(24);
+                int step = 8, sq = 0, room = 0;
+                for (int k = 1; k <= 6; k++) {
+                    applyLayout(k, 0);
+                    room = hh - others(ws);
+                    if (room >= full) { step = k; sq = full; break; }
+                }
+                if (step == 8 && room >= dp(160)) { step = 7; sq = room; }   // le carré rétrécit en dernier
+                applyLayout(step, sq);
+            }
+            super.onMeasure(ws, hs);
+        }
+    }
+
+    /** Pose une étape de repli et la taille du carré du disque (on est déjà en train de mesurer). */
+    private void applyLayout(int k, int sq) {
+        boolean noDisc = k == 8, onDisc = k == 6 || k == 7;
+        // barre du haut : sa ligne de 48 dp, ou ⌄ et ⋮ dans les coins du disque (l'album passe sur la ligne artiste)
+        compactTop = onDisc;
+        setShown(topBar, !onDisc);
+        setShown(cornerLib, onDisc);
+        setShown(cornerMore, onDisc);
+        stateView.animate().cancel();
+        stateView.setAlpha(1f);
+        stateView.setText(stateText != null ? stateText : "");
+        stateView.setVisibility(onDisc ? View.GONE : stateText != null ? View.VISIBLE : View.INVISIBLE);
+        setArtistLine();
+        // disque : un carré centré, ou rien (ni dessiné, ni touchable) ; sans disque, le reste se centre
+        if (noDisc && discBox.getVisibility() != View.GONE) disc.stopSpin();
+        setShown(discBox, !noDisc);
+        setShown(spaceBottom, noDisc);
+        size(discBox, Math.max(sq, 1), sq);
+        // écart disque / titre 8 dp, onde 4 dp ; 0 à partir de l'étape 3
+        boolean tight = k >= 3;
+        infoBlock.setPadding(dp(28), dp(tight ? 0 : 8), dp(28), 0);
+        // onde : max(56 dp, deux lignes de temps + 24 dp) ; 48 dp (une ligne + 34 dp à grande police) dès l'étape 4
+        float lh = wave.timeLineHeight();
+        LinearLayout.LayoutParams wl = (LinearLayout.LayoutParams) wave.getLayoutParams();
+        wl.height = k >= 4 ? Math.max(dp(48), Math.round(lh) + dp(34)) : Math.max(dp(56), Math.round(2 * lh) + dp(24));
+        wl.topMargin = dp(tight ? 0 : 4);
+        // commandes : lecture 80 dp dans une rangée de 88, puis 72 dans 72 (étape 5) ; précédent et suivant 56,
+        // aléatoire et répéter 48 ; le bouton lecture garde son débord HALO (marges négatives de la rangée)
+        boolean small = k >= 5;
+        int pb = dp(small ? 72 : 80) + 2 * dp(PlayButton.HALO);
+        size(playBtn, pb, pb);
+        size(prevBtn, 0, dp(56));
+        size(nextBtn, 0, dp(56));
+        size(shufBtn, 0, dp(48));
+        size(repBtn, 0, dp(48));
+        View tr = (View) playBtn.getParent();
+        tr.setPadding(dp(16), dp(PlayButton.HALO + (small ? 0 : 4)), dp(16), dp(PlayButton.HALO + (small ? 0 : 4)));
+        // « À suivre » : seulement à l'étape 1 (place gardée s'il n'y a rien après)
+        nextRow.animate().cancel();
+        nextRow.setTag(null);
+        nextRow.setAlpha(1f);
+        nextRow.setVisibility(k == 1 ? (upNextText != null ? View.VISIBLE : View.INVISIBLE) : View.GONE);
+        // rangée du bas : 48 dp, marge du bas 4 dp
+        LinearLayout.LayoutParams bl = (LinearLayout.LayoutParams) bottomRow.getLayoutParams();
+        bl.topMargin = 0;
+        bl.bottomMargin = dp(4);
+        for (IconButton ib : bottomKeys) size(ib, dp(48), dp(48));
+        layoutStep = k;
+    }
+
+    /** Ligne artiste : « Artiste », ou « Artiste · Album » quand la barre du haut est posée sur le disque. */
+    private void setArtistLine() {
+        String s = compactTop && albumLine != null ? artistLine + "  ·  " + albumLine : artistLine;
+        if (!s.contentEquals(artistView.getText())) artistView.setText(s);
+    }
+
+    private static void setShown(View v, boolean on) {
+        int vis = on ? View.VISIBLE : View.GONE;
+        if (v.getVisibility() != vis) v.setVisibility(vis);
+    }
+
+    /** Taille d'une vue dans sa rangée, changée en place (largeur 0 = elle garde son poids). */
+    private static void size(View v, int w, int h) {
+        android.view.ViewGroup.LayoutParams lp = v.getLayoutParams();
+        if (w > 0) lp.width = w;
+        lp.height = h;
+    }
+
+    /**
+     * Ligne artiste + pastilles : l'artiste garde au moins 96 dp ; si tout ne tient pas, la qualité est masquée
+     * d'abord, puis HI-RES, puis le libellé du DJ se réduit à « DJ ». À rebours et DJ restent.
+     */
+    private final class ChipRow extends LinearLayout {
+        boolean wantQuality, wantHiRes;
+
+        ChipRow(android.content.Context c) { super(c); }
+
+        private int need(View v) {
+            int u = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            v.measure(u, u);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
+            return v.getMeasuredWidth() + lp.leftMargin + lp.rightMargin;
+        }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            boolean q = wantQuality, hi = wantHiRes;
+            if (MeasureSpec.getMode(ws) != MeasureSpec.UNSPECIFIED) {
+                int room = MeasureSpec.getSize(ws) - getPaddingLeft() - getPaddingRight() - dp(96);
+                boolean dj = djView.getVisibility() == View.VISIBLE;
+                // largeur du libellé entier, mesurée sans le poser (pas de nouvelle mise en page à chaque mesure)
+                int wdj = !dj ? 0 : Math.max(dp(48), (int) Math.ceil(djView.getPaint().measureText(lastDj))
+                        + djView.getTotalPaddingLeft() + djView.getTotalPaddingRight())
+                        + ((LinearLayout.LayoutParams) djView.getLayoutParams()).leftMargin;
+                int base = (revChip.getVisibility() == View.VISIBLE ? need(revChip) : 0) + wdj;
+                int wq = q ? need(qualityView) : 0, wh = hi ? need(hiResView) : 0;
+                if (base + wq + wh > room) q = false;
+                if (base + wh > room) hi = false;
+                String want = dj && base > room ? "DJ" : lastDj;
+                if (dj && !want.contentEquals(djView.getText())) djView.setText(want);
+            }
+            setShown(qualityView, q);
+            setShown(hiResView, hi);
+            super.onMeasure(ws, hs);
+        }
+    }
+
+    /** Ligne « À suivre » : le morceau qui suivra vraiment (aléatoire, DJ) ; fondu enchaîné de 200 ms. */
+    private void refreshUpNext() {
+        Track n = player.upNext();
+        String s = n == null ? null
+                : n.title + (n.artist != null && !n.artist.isEmpty() ? " — " + n.artist : "");
+        if (!java.util.Objects.equals(s, upNextText)) {
+            boolean had = upNextText != null;
+            upNextText = s;
+            nextRow.setContentDescription(s != null ? "À suivre : " + s + ". Toucher pour ouvrir la file" : null);
+            nextText.animate().cancel();
+            if (s != null && had && nextRow.getVisibility() == View.VISIBLE) {
+                nextText.animate().alpha(0f).setDuration(100).withEndAction(() -> {
+                    nextText.setText(upNextText != null ? upNextText : "");
+                    nextText.animate().alpha(1f).setDuration(100).start();
+                }).start();
+            } else if (s != null) {
+                nextText.setAlpha(1f);
+                nextText.setText(s);
+            }
+        }
+        if (layoutStep == 1) fade(nextRow, upNextText != null);
     }
 
     // ---------- bibliothèque ----------
@@ -432,9 +941,108 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         // les sources ne s'ouvrent que sur demande : le bouton bibliothèque revient à l'accueil
         else if (tab < 0 && library.tab() == LibraryPanel.T_SOURCES) tab = LibraryPanel.T_HOME;
         Servers.refresh(this, false, library::indexChanged);
-        if (tab >= 0 && tab != library.tab()) library.showTab(tab);
+        // depuis le lecteur : la bibliothèque retient qu'un Retour doit y ramener
+        boolean entering = library.getVisibility() != View.VISIBLE;
+        if (entering) library.enterFromPlayer();
+        if (tab >= 0 && (entering || tab != library.tab())) library.showTab(tab);
         else library.refresh();
         revealLibrary();
+    }
+
+    /** Bouton du haut, bouton du bas, glisser sur le titre : le dernier onglet (la file renvoie à l'accueil). */
+    private void openLibraryFromPlayer() {
+        openLibrary(library.tab() == LibraryPanel.T_QUEUE ? LibraryPanel.T_HOME : -1);
+    }
+
+    /**
+     * Bloc titre + artiste + pastilles : glisser vers le haut ouvre la bibliothèque.
+     * Le geste n'est pris qu'une fois nettement vertical ; un toucher reste un toucher (titre, artiste, DJ).
+     */
+    private final class SwipeUpBlock extends LinearLayout {
+        private final int slop = android.view.ViewConfiguration.get(MainActivity.this).getScaledTouchSlop();
+        private float x0, y0;
+        private boolean dragging;
+        private android.view.VelocityTracker vt;
+
+        SwipeUpBlock(android.content.Context c) { super(c); }
+
+        /** Suivi en coordonnées d'écran : le bloc bouge sous le doigt. */
+        private void track(MotionEvent e) {
+            if (vt == null) vt = android.view.VelocityTracker.obtain();
+            MotionEvent ev = MotionEvent.obtain(e);
+            ev.setLocation(e.getRawX(), e.getRawY());
+            vt.addMovement(ev);
+            ev.recycle();
+        }
+
+        private void down(MotionEvent e) {
+            x0 = e.getRawX(); y0 = e.getRawY();
+            dragging = false;
+            if (vt != null) vt.clear();
+            animate().cancel();
+            track(e);
+        }
+
+        /** Vrai quand le doigt monte nettement (plus de deux fois plus que de côté). */
+        private boolean upward(MotionEvent e) {
+            float up = y0 - e.getRawY(), side = Math.abs(e.getRawX() - x0);
+            return up > slop && up > 2 * side;
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: down(e); return false;
+                case MotionEvent.ACTION_MOVE:
+                    track(e);
+                    if (upward(e)) { dragging = true; return true; }
+                    return false;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: release(); return false;
+            }
+            return false;
+        }
+
+        @SuppressWarnings("ClickableViewAccessibility")
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: down(e); return true;   // toucher hors des enfants : on suit quand même
+                case MotionEvent.ACTION_MOVE: {
+                    track(e);
+                    if (!dragging && upward(e)) dragging = true;
+                    if (dragging) {
+                        float up = Math.max(0, y0 - e.getRawY());
+                        setTranslationY(-Math.min(dp(20), up * 0.35f));
+                        setAlpha(0.7f);
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_UP: {
+                    track(e);
+                    float up = y0 - e.getRawY(), side = Math.abs(e.getRawX() - x0);
+                    float vy = 0;
+                    if (vt != null) { vt.computeCurrentVelocity(1000); vy = -vt.getYVelocity() / dp; }   // dp/s, vers le haut positif
+                    boolean open = dragging && ((up >= dp(56) && up > 2 * side) || (vy >= 1000 && up >= dp(24)));
+                    if (open) {
+                        performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK);
+                        animate().cancel();
+                        setTranslationY(0);
+                        setAlpha(1f);
+                        dragging = false;
+                        openLibraryFromPlayer();
+                    } else release();
+                    return true;
+                }
+                case MotionEvent.ACTION_CANCEL: release(); return true;
+            }
+            return true;
+        }
+
+        /** Sous le seuil : le bloc revient en place. */
+        private void release() {
+            dragging = false;
+            if (getTranslationY() != 0 || getAlpha() != 1f)
+                animate().translationY(0).alpha(1f).setDuration(180).start();
+        }
     }
 
     private boolean playerHidden;
@@ -589,6 +1197,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         repBtn.setActive(player.repeat != Player.REPEAT_OFF);
         repBtn.setIcon(player.repeat == Player.REPEAT_ONE ? R.drawable.ic_repeat_one : R.drawable.ic_repeat);
         revBtn.setActive(engine.reverse);
+        refreshReverse();
         fxBtn.setActive(engine.fxWow + engine.fxFlutter + engine.fxSat + engine.fxHiss + engine.fxLofi + engine.fxCrackle > 0.01f);
         boolean has = !player.queue().isEmpty();
         prevBtn.setEnabled(has);
@@ -598,7 +1207,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             speedPill.setText(String.format(Locale.FRANCE, "%.2f×", engine.speed));
         }
         boolean odd = Math.abs(engine.speed - 1f) > 0.004f;
-        speedPill.setTextColor(odd ? Style.accent : Style.TEXT2);
+        speedPill.setTextColor(odd ? Style.accentInk : Style.TEXT2);
     }
 
     /** Cran suivant ; après 2× on revient à 0,5×. */
@@ -709,12 +1318,15 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         IconButton close = new IconButton(this, R.drawable.ic_close, 22, "Fermer");
         close.setColor(Style.TEXT2);
         close.setOnClickListener(v -> showFx(false));
-        head.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        head.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
         pnl.addView(head);
 
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        // fondu au bord : on voit qu'il y a d'autres préréglages
+        hs.setHorizontalFadingEdgeEnabled(true);
+        hs.setFadingEdgeLength(dp(32));
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setGravity(Gravity.CENTER_VERTICAL);
         for (Profile pr : PROFILES) {
@@ -725,15 +1337,16 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             c.setGravity(Gravity.CENTER);
             c.setPadding(dp(16), 0, dp(16), 0);
             c.setOnClickListener(v -> applyProfile(pr));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(36));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(48));   // dessin de 36 dp
             lp.rightMargin = dp(8);
             chipRow.addView(c, lp);
             chips.add(c);
         }
         hs.addView(chipRow, new FrameLayout.LayoutParams(-2, -1));
-        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, dp(40));
-        cl.topMargin = dp(8);
-        cl.bottomMargin = dp(12);
+        // rangée de 48 dp : marges réduites d'autant, l'écart visible ne change pas
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, dp(48));
+        cl.topMargin = dp(4);
+        cl.bottomMargin = dp(8);
         pnl.addView(hs, cl);
 
         fxKnobs[0] = new KnobView(this, "Pleurage", 0, 1, 0, engine.fxWow).format(this::pct).onChange(v -> { engine.fxWow = v; fxChanged(); });
@@ -748,7 +1361,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
                 .onChange(v -> { engine.meca = v; player.saveSettings(); });
         LinearLayout k1 = new LinearLayout(this);
         for (int i = 0; i < 4; i++) addKnob(k1, fxKnobs[i]);
-        pnl.addView(k1, new LinearLayout.LayoutParams(-1, dp(92)));
+        pnl.addView(k1, new LinearLayout.LayoutParams(-1, -2));   // 92 dp, plus à grande police (KnobView.onMeasure)
         LinearLayout k2 = new LinearLayout(this);
         k2.setGravity(Gravity.CENTER_HORIZONTAL);
         k2.setWeightSum(4);
@@ -756,7 +1369,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         addKnob(k2, fxKnobs[5]);
         addKnob(k2, fxKnobs[6]);
         addKnob(k2, meca);
-        LinearLayout.LayoutParams k2l = new LinearLayout.LayoutParams(-1, dp(92));
+        LinearLayout.LayoutParams k2l = new LinearLayout.LayoutParams(-1, -2);
         k2l.topMargin = dp(8);
         pnl.addView(k2, k2l);
 
@@ -764,13 +1377,16 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         foot.setText("Glissez une molette vers le haut ou le bas, double-touchez pour la remettre à zéro. Vinyle : craquements, poussière et bruit du sillon. Moteur : démarrage et arrêt de la platine. Méca : bruit du disque sous le doigt.");
         foot.setTextSize(12);
         foot.setLineSpacing(0, 1.15f);
-        foot.setTextColor(Style.TEXT3);
+        foot.setTextColor(Style.TEXT2);
         foot.setGravity(Gravity.CENTER);
         foot.setPadding(dp(8), dp(16), dp(8), 0);
         pnl.addView(foot, new LinearLayout.LayoutParams(-1, -2));
         refreshChips();
         return pnl;
     }
+
+    /** Couleur du son ouvert depuis la bibliothèque : le fermer y ramène. */
+    private boolean fxBackToLibrary;
 
     private void showFx(boolean show) {
         if (show == (fxSheet.getVisibility() == View.VISIBLE)) return;
@@ -788,6 +1404,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             fxSheet.animate().translationY(fxSheet.getHeight() + dp(20)).setDuration(220)
                     .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
                     .withEndAction(() -> fxSheet.setVisibility(View.GONE)).start();
+            if (fxBackToLibrary) { fxBackToLibrary = false; revealLibrary(); }   // la pile et son origine sont gardées
         }
     }
 
@@ -819,7 +1436,9 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             boolean on = true;
             for (int k = 0; k < 7; k++) if (Math.abs(cur[k] - PROFILES[i].v[k]) > 0.005f) { on = false; break; }
             TextView c = chips.get(i);
-            c.setBackground(Style.ripple(on ? Style.round(Style.accent, dp(18)) : Style.round(Style.SURFACE3, dp(18)), dp(18)));
+            c.setBackground(new android.graphics.drawable.InsetDrawable(
+                    Style.ripple(on ? Style.accentRound(Style.accent, dp(18), dp) : Style.round(Style.SURFACE3, dp(18)), dp(18)), 0, dp(6), 0, dp(6)));
+            c.setPadding(dp(16), 0, dp(16), 0);   // l'encart du fond remplace les marges internes
             c.setTextColor(on ? Style.onAccent(Style.accent) : Style.TEXT);
         }
     }
@@ -827,15 +1446,23 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     // ---------- menu ----------
     @Override
     public void showMenu() {
+        // depuis la bibliothèque, l'entrée « Bibliothèque » n'aurait pas de sens
+        boolean inLibrary = library.getVisibility() == View.VISIBLE;
         new Sheet(this)
                 .title("Spin", "Version " + appVersion())
-                .add(R.drawable.ic_library, "Bibliothèque", () -> openLibrary(-1))
+                .addIf(!inLibrary, R.drawable.ic_library, "Bibliothèque", null, () -> openLibrary(-1))
                 .add(R.drawable.ic_server, "Sources de musique", sourcesSummary(), () -> openLibrary(LibraryPanel.T_SOURCES))
-                .add(R.drawable.ic_tune, "Couleur du son", "Vinyle, cassette, radio, lo-fi…", () -> showFx(true))
+                .add(R.drawable.ic_tune, "Couleur du son", "Vinyle, cassette, radio, lo-fi…", () -> {
+                    // le panneau est sous la bibliothèque : on la ferme d'abord, et on y revient en le fermant
+                    fxBackToLibrary = library.getVisibility() == View.VISIBLE;
+                    close();
+                    showFx(true);
+                })
                 .add(R.drawable.ic_dj, "Lancer un DJ", player.dj >= 0 ? "En cours : " + DJ.NAMES[player.dj] : "Il choisit les morceaux pour vous", () -> library.djMenu(player.current()))
-                .add(R.drawable.ic_palette, "Fond", Style.BACKDROP_NAMES[Style.backdropMode(this)], this::showBackdrops)
-                .add(R.drawable.ic_album, "Vinyle", Style.VINYL_NAMES[Style.vinylMode(this)], this::showVinyls)
-                .add(R.drawable.ic_palette, "Couleur d'accent", Style.ACCENT_NAMES[Style.accentMode(this)], this::showAccents)
+                // réglages d'apparence : la bibliothèque se ferme d'abord, on voit le lecteur pendant l'essai
+                .add(R.drawable.ic_backdrop, "Fond", Style.BACKDROP_NAMES[Style.backdropMode(this)], () -> { close(); showBackdrops(); })
+                .add(R.drawable.ic_album, "Vinyle", Style.VINYL_NAMES[Style.vinylMode(this)], () -> { close(); showVinyls(); })
+                .add(R.drawable.ic_palette, "Couleur d'accent", Style.ACCENT_NAMES[Style.accentMode(this)], () -> { close(); showAccents(); })
                 .addIf(BuildConfig.SELF_UPDATE, R.drawable.ic_update, "Rechercher une mise à jour", null, () -> checkUpdates(true))
                 .show();
     }
@@ -849,63 +1476,82 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         return l.isEmpty() ? "Dossiers, Jellyfin, Plex" : android.text.TextUtils.join(" · ", l);
     }
 
+    /** Vinyle : la feuille d'aperçu, avec la portée si un morceau est en cours ; le disque change sous les yeux. */
     private void showVinyls() {
         Track t = player.current();
-        Sheet sh = new Sheet(this).title("Vinyle", "La matière du disque, pour tous les albums");
-        if (t != null && t.album != null && !t.album.isEmpty()) {
-            boolean own = Style.hasAlbumVinyl(this, t);
-            sh.add(R.drawable.ic_album, "Pour « " + t.album + " » seulement…",
-                    own ? Style.VINYL_NAMES[Style.vinylFor(this, t)] : "Comme les autres albums", () -> showAlbumVinyl(this, t, disc));
-        }
-        int cur = Style.vinylMode(this);
-        int acc = Style.targetAccent(this, player.coverAccent);
-        int[] sw = Style.vinylSwatches(acc);
-        for (int i = 0; i < Style.VINYL_NAMES.length; i++) {
-            final int which = i;
-            sh.swatch(sw[i], Style.VINYL_NAMES[i], i == cur, () -> { Style.setVinylMode(this, which); disc.invalidate(); });
-        }
+        // sans morceau, la couleur de l'album est Menthe
+        int acc = t != null ? Style.targetAccent(this, player.coverAccent) : Style.MINT;
+        Sheet.Live sh = vinylSheet(this, "Vinyle", t, disc, acc);
+        if (t != null) sh.scope("Tous les albums", "Cet album seulement", Style.hasAlbumVinyl(this, t));
         sh.show();
     }
 
-    /** Choix de la matière pour un seul album (aussi depuis la bibliothèque). */
+    /** Choix de la matière pour un seul album (depuis la bibliothèque). */
     static void showAlbumVinyl(android.content.Context c, Track t, View refresh) {
-        Sheet sh = new Sheet(c).title("Vinyle de « " + t.album + " »", "Seulement pour cet album");
-        boolean own = Style.hasAlbumVinyl(c, t);
-        int cur = Style.vinylFor(c, t);
-        sh.add(R.drawable.ic_refresh, "Comme les autres albums", Style.VINYL_NAMES[Style.vinylMode(c)] + (own ? "" : "  ✓"),
-                () -> { Style.setVinylForAlbum(c, t.albumKey(), -1); if (refresh != null) refresh.invalidate(); });
-        int acc = Style.accent;
+        vinylSheet(c, "Vinyle de « " + t.album + " »", t, refresh, Style.accent).at(1).show();
+    }
+
+    /** Vignettes des matières ; portée 1 : cet album seulement, avec « Comme les autres » en tête. */
+    private static Sheet.Live vinylSheet(android.content.Context c, String title, Track t, View refresh, int acc) {
         int[] sw = Style.vinylSwatches(acc);
-        for (int i = 0; i < Style.VINYL_NAMES.length; i++) {
-            final int which = i;
-            sh.swatch(sw[i], Style.VINYL_NAMES[i], own && i == cur, () -> { Style.setVinylForAlbum(c, t.albumKey(), which); if (refresh != null) refresh.invalidate(); });
-        }
-        sh.show();
+        return Sheet.live(c, title).tiles(new Sheet.Tiles() {
+            @Override public Sheet.Tile[] list(int scope) {
+                boolean album = scope == 1 && t != null;
+                int n = Style.VINYL_NAMES.length, o = album ? 1 : 0;
+                Sheet.Tile[] l = new Sheet.Tile[n + o];
+                if (album) l[0] = new Sheet.Tile(Style.SURFACE2, R.drawable.ic_refresh, 24, "Comme les autres", () -> {
+                    Style.setVinylForAlbum(c, t.albumKey(), -1);
+                    if (refresh != null) refresh.invalidate();
+                });
+                for (int i = 0; i < n; i++) {
+                    final int which = i;
+                    l[i + o] = new Sheet.Tile(sw[i], 0, 0, Style.VINYL_NAMES[i], () -> {
+                        if (album) Style.setVinylForAlbum(c, t.albumKey(), which);
+                        else Style.setVinylMode(c, which);
+                        if (refresh != null) refresh.invalidate();
+                    });
+                }
+                return l;
+            }
+            @Override public int chosen(int scope) {
+                if (scope == 1 && t != null) return Style.hasAlbumVinyl(c, t) ? 1 + Style.vinylFor(c, t) : 0;
+                return Style.vinylMode(c);
+            }
+        });
     }
 
     private void showBackdrops() {
-        Sheet sh = new Sheet(this).title("Fond", "Derrière le lecteur, tiré de la pochette");
-        int cur = Style.backdropMode(this);
-        for (int i = 0; i < Style.BACKDROP_NAMES.length; i++) {
-            final int which = i;
-            sh.add(i == 0 ? R.drawable.ic_palette : R.drawable.ic_album, Style.BACKDROP_NAMES[i] + (i == cur ? "  ✓" : ""),
-                    Style.BACKDROP_DESCS[i], () -> { Style.setBackdropMode(this, which); backdrop.invalidate(); });
-        }
-        sh.show();
+        int[] icons = {R.drawable.ic_lights, R.drawable.ic_fluid};
+        Sheet.live(this, "Fond").tiles(new Sheet.Tiles() {
+            @Override public Sheet.Tile[] list(int scope) {
+                Sheet.Tile[] l = new Sheet.Tile[Style.BACKDROP_NAMES.length];
+                for (int i = 0; i < l.length; i++) {
+                    final int which = i;
+                    l[i] = new Sheet.Tile(Style.SURFACE2, icons[Math.min(i, icons.length - 1)], 24, Style.BACKDROP_NAMES[i],
+                            () -> { Style.setBackdropMode(MainActivity.this, which); backdrop.invalidate(); });
+                }
+                return l;
+            }
+            @Override public int chosen(int scope) { return Style.backdropMode(MainActivity.this); }
+        }).show();
     }
 
     private void showAccents() {
-        Sheet sh = new Sheet(this).title("Couleur d'accent", "Celle des boutons, de l'onde et du cadran");
-        int cur = Style.accentMode(this);
-        for (int i = 0; i < Style.ACCENTS.length; i++) {
-            final int which = i;
-            int sw = i == 0 ? Style.paletteColor(0, 0) : i == 7 ? Style.paletteColor(1, 0) : i == 8 ? Style.paletteColor(2, 0) : Style.ACCENTS[i];
-            sh.swatch(sw, Style.ACCENT_NAMES[i], i == cur, () -> {
-                Style.setAccentMode(this, which);
-                library.refresh();
-            });
-        }
-        sh.show();
+        Sheet.live(this, "Couleur d'accent").tiles(new Sheet.Tiles() {
+            @Override public Sheet.Tile[] list(int scope) {
+                Sheet.Tile[] l = new Sheet.Tile[Style.ACCENTS.length];
+                for (int i = 0; i < l.length; i++) {
+                    final int which = i;
+                    int sw = i == 0 ? Style.paletteColor(0, 0) : i == 7 ? Style.paletteColor(1, 0) : i == 8 ? Style.paletteColor(2, 0) : Style.ACCENTS[i];
+                    Runnable run = () -> { Style.setAccentMode(MainActivity.this, which); library.refresh(); };
+                    // pochette sans palette : un rond neutre avec l'icône d'album
+                    l[i] = sw == 0 ? new Sheet.Tile(Style.SURFACE3, R.drawable.ic_album, 20, Style.ACCENT_NAMES[i], run)
+                            : new Sheet.Tile(sw, 0, 0, Style.ACCENT_NAMES[i], run);
+                }
+                return l;
+            }
+            @Override public int chosen(int scope) { return Style.accentMode(MainActivity.this); }
+        }).show();
     }
 
     // ---------- mises à jour ----------

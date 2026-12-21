@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.text.TextUtils;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
@@ -25,6 +26,12 @@ public class KnobView extends View {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rf = new RectF();
     private final float d;
+    /** Libellé en sp (10,5 sp) et hauteur de sa ligne : grandit avec la police du système. */
+    private final float labelSize, labelH;
+    private final android.text.TextPaint tp = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
+    // libellé raccourci refait seulement quand le texte ou la place changent (rien d'alloué à chaque image)
+    private String fitSrc, fitOut;
+    private float fitW = -1;
 
     public KnobView(Context c, String label, float min, float max, float def, float value) {
         super(c);
@@ -35,6 +42,10 @@ public class KnobView extends View {
         this.value = value;
         d = c.getResources().getDisplayMetrics().density;
         p.setTextAlign(Paint.Align.CENTER);
+        labelSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 10.5f, c.getResources().getDisplayMetrics());
+        labelH = Math.max(14 * d, labelSize * 1.34f);
+        tp.setTextAlign(Paint.Align.CENTER);
+        tp.setTypeface(Style.medium());
         setContentDescription(label);
     }
 
@@ -60,10 +71,16 @@ public class KnobView extends View {
         invalidate();
     }
 
+    /** 92 dp à la police normale ; plus haut quand le libellé grandit, pour garder la taille de la molette. */
+    @Override
+    protected void onMeasure(int ws, int hs) {
+        int want = Math.round(64 * d + 2 * labelH);
+        setMeasuredDimension(getDefaultSize(getSuggestedMinimumWidth(), ws), resolveSize(want, hs));
+    }
+
     @Override
     protected void onDraw(Canvas c) {
         float w = getWidth(), h = getHeight();
-        float labelH = 14 * d;
         float R = Math.min(w, h - labelH * 2) / 2f - 3 * d;
         if (R <= 0) return;
         float cx = w / 2f, cy = labelH * 0.2f + R + 3 * d;
@@ -76,7 +93,7 @@ public class KnobView extends View {
         p.setStrokeWidth(3.5f * d);
         p.setColor(0x1FFFFFFF);
         c.drawArc(rf, 135, 270, false, p);
-        p.setColor(Style.accent);
+        p.setColor(Style.accentInk);
         boolean bipolar = min < 0 && max > 0;
         float n = norm();
         if (bipolar) {
@@ -105,14 +122,20 @@ public class KnobView extends View {
         p.setStrokeCap(Paint.Cap.BUTT);
 
         // libellé ou valeur
-        p.setStyle(Paint.Style.FILL);
-        p.setTypeface(Style.medium());
-        p.setTextSize(10.5f * d);
+        // une ligne : réduit jusqu'à 85 % au plus, puis points de suspension
         String txt = dragging && format != null ? format.of(value) : label;
-        p.setColor(dragging ? Style.accent : Style.TEXT2);
-        float tw = p.measureText(txt);
-        if (tw > w - 2 * d) p.setTextSize(p.getTextSize() * (w - 2 * d) / tw);
-        c.drawText(txt, cx, cy + R + 14 * d, p);
+        float room = w - 2 * d;
+        if (!txt.equals(fitSrc) || room != fitW) {
+            fitSrc = txt; fitW = room;
+            tp.setTextSize(labelSize);
+            float tw = tp.measureText(txt);
+            float sz = tw > room ? Math.max(labelSize * 0.85f, labelSize * room / tw) : labelSize;
+            tp.setTextSize(sz);
+            fitOut = tp.measureText(txt) > room
+                    ? TextUtils.ellipsize(txt, tp, room, TextUtils.TruncateAt.END).toString() : txt;
+        }
+        tp.setColor(dragging ? Style.accentInk : Style.TEXT2);
+        c.drawText(fitOut, cx, cy + R + labelH, tp);
     }
 
     @Override

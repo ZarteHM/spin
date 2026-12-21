@@ -1,0 +1,1 @@
+Lecteur plus confortable : vinyle plus grand, commandes regroupées en bas, bibliothèque d'un glissé vers le haut, bulle de temps pendant le scrub, meilleur contraste sur les pochettes claires, messages d'erreur clairs, Retour qui ramène à l'écran précédent, menu ⋮ sur les pages d'album et d'artiste.

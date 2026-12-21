@@ -32,6 +32,8 @@ public class AudioEngine {
     public volatile float level = 0;
     /** La tête attend que le décodage la rattrape (flux lent). */
     public volatile boolean starving = false;
+    /** La lecture à l'envers est arrivée au début (lu puis remis à false par le lecteur : fin de la file). */
+    public volatile boolean hitStart = false;
     public volatile float volume = 1f;
     // ---- effets de bande (0..1) et bruits de mécanique ----
     public volatile float fxWow = 0, fxFlutter = 0, fxSat = 0, fxHiss = 0, fxLofi = 0, fxMotor = 0.05f, fxCrackle = 0;
@@ -66,23 +68,61 @@ public class AudioEngine {
         if (tape == null) return;
         Tape t = tape;
         if (t.done && !reverse && pos >= t.decoded - 10) seek(0);
+        // à l'envers et arrivé au début : on repart de la fin du morceau (ou de la partie chargée)
+        else if (reverse && pos <= 10 && t.decoded > 10) seek(t.decoded);
         startOutput();
         mode = PLAY;
     }
 
     public void seek(double p) {
         p = Math.max(0, p);
+        want = -1;   // tout autre placement annule la position retenue
         seekReq = p;
         pos = p;
     }
 
-    public void beginScrub() { scrubTarget = pos; scrubbing = true; }
+    /**
+     * Position demandée au-delà de la partie chargée d'un flux (trames), -1 si aucune : la tête attend à la limite
+     * et s'y place toute seule dès que les données arrivent. Annulée par un autre placement, un autre morceau ou une pause.
+     */
+    public volatile double want = -1;
+    private volatile Tape wantTape;
+
+    /** Se placer en target ; au-delà de la partie chargée d'un flux, va à la limite et retient target. */
+    void seekToward(double target) {
+        Tape t = tape;
+        if (t != null && !t.done && target > t.decoded - SR) {
+            seek(Math.max(0, t.decoded - SR));
+            remember(t, target);
+        } else seek(target);
+    }
+
+    private void remember(Tape t, double target) {
+        // juste derrière la limite : pas la peine d'attendre
+        if (target <= t.decoded + 2 * SR) return;
+        wantTape = t;
+        want = Math.min(target, t.length());
+    }
+
+    /** Annule la position retenue (pause). */
+    void forgetWant() { want = -1; }
+
+    public void beginScrub() { want = -1; scrubTarget = scrubWant = pos; scrubbing = true; }
+    /** Position visée au disque sans la limite de chargement (pour « Pas encore chargé » et la position retenue). */
+    public volatile double scrubWant = 0;
     public void scrubBy(double samples) {
         Tape t = tape;
         int lim = t == null ? 0 : t.decoded;
-        scrubTarget = Math.max(0, Math.min(scrubTarget + samples, lim));
+        // en revenant en arrière, on repart de la limite : pas d'excédent à « dérouler »
+        double base = samples < 0 ? Math.min(scrubWant, lim) : scrubWant;
+        scrubWant = Math.max(0, Math.min(base + samples, t == null ? 0 : t.length()));
+        scrubTarget = Math.min(scrubWant, lim);
     }
-    public void endScrub() { scrubbing = false; }
+    public void endScrub() {
+        scrubbing = false;
+        Tape t = tape;
+        if (t != null && !t.done && scrubWant > scrubTarget) remember(t, scrubWant);
+    }
 
     public synchronized void startOutput() {
         if (running) return;
@@ -150,6 +190,13 @@ public class AudioEngine {
                 rate = 0;
                 if (!running) break;
             }
+            // position retenue : les données sont arrivées, on y va (autre morceau : oubliée)
+            double wt = want;
+            if (wt >= 0) {
+                Tape w = wantTape;
+                if (w != tape) want = -1;
+                else if (w.done || w.decoded >= wt + SR) seek(wt);
+            }
             int m = mode;
             double p = pos;
             double sr = seekReq;
@@ -189,7 +236,12 @@ public class AudioEngine {
                     } else {
                         t.mixInto(p, vol * moving, vol * moving, fr);
                         p += scrub ? rate : rate * mod;
-                        if (p < 0) { p = 0; if (!scrub) rate = 0; }
+                        if (p < 0) {
+                            p = 0;
+                            if (!scrub) rate = 0;
+                            // lecture à l'envers arrivée au début : pause propre (bouton et notification à jour)
+                            if (m == PLAY && !scrub && reverse) { mode = m = IDLE; hitStart = true; }
+                        }
                         if (done && p >= avail) {
                             if (m == PLAY && !scrub && !reverse) {
                                 Tape n = next;

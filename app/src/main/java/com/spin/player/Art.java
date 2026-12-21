@@ -159,11 +159,9 @@ final class Art {
     /** Les neutres de la palette. */
     static final int BLACK = 0xFF16161A, WHITE = 0xFFECECEF, GRAY = 0xFF8E8E98;
 
-    /** Couleur utilisable comme accent sur fond sombre : le noir devient un gris clair. */
+    /** Couleur utilisable comme accent sur fond sombre : éclaircie juste assez pour 3:1 sur le fond. */
     static int readable(int c) {
-        float[] h = new float[3];
-        Color.colorToHSV(c, h);
-        return h[2] < 0.35f ? Style.mix(c, 0xFFFFFFFF, 0.6f) : c;
+        return Style.legible(c, Style.BG, 3.0);
     }
 
     /** Pour le fond fluide : la pochette floutée, ronde, aux bords fondus. */

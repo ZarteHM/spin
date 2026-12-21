@@ -26,8 +26,11 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
   pour avancer ou reculer, avec de l'élan : lancé, il continue puis ralentit. Toucher le disque : lecture / pause.
   Rendu entièrement dessiné par l'app (aucune image tierce) : sillons, plages entre les morceaux, reflets fixes
   qui ne tournent pas avec le disque.
-- **Un vinyle par album** : menu ⋮ › Vinyle › « Pour cet album seulement », ou appui long sur un album dans
+- **Un vinyle par album** : menu ⋮ › Vinyle › « Cet album seulement », ou appui long sur un album dans
   la bibliothèque › « Vinyle de cet album ».
+- **Essayer sans refermer** : Vinyle, Fond et Couleur d'accent s'ouvrent dans une feuille basse, sans voile,
+  avec une rangée de vignettes : chaque toucher s'applique tout de suite sur le disque ; « OK », Retour ou un
+  toucher au-dessus la referment.
 - **Matière du vinyle** (menu ⋮ › Vinyle) : Noir, Couleur de l'album, Translucide, Marbré (motif propre à chaque
   album), Picture disc (la pochette imprimée sur tout le disque), Blanc, et :
   - **Liquide pailleté** : une chambre de liquide où les paillettes traînent derrière la rotation et scintillent dans la lumière ;
@@ -46,11 +49,24 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
   l'artiste ouvre sa page.
 - **Qualité du fichier** sous l'artiste : codec, bits ou débit, fréquence (« FLAC · 24 bits · 96 kHz »,
   « MP3 · 320 kbit/s · 44,1 kHz »), avec une pastille HI-RES au-delà de 16 bits / 48 kHz en sans perte.
-- **L'onde** du morceau entier, sous le titre : touchez ou glissez dessus pour vous y placer.
+- **L'onde** du morceau entier, sous le titre : touchez ou glissez dessus pour vous y placer. Sur un flux
+  Jellyfin ou Plex, se placer au-delà de la partie chargée (au disque ou sur l'onde) mène à la limite, puis Spin
+  s'y rend tout seul dès que c'est chargé (« Chargement jusqu'à 3:20… »).
+- **L'état en clair** : la barre du haut dit « En lecture », « En pause » ou « Fin de la file ». À la fin de la
+  file, deux boutons apparaissent sous l'artiste : « Rejouer la file » et « Lancer un DJ ». Pendant un chargement,
+  le point du cadran pulse. Un morceau Jellyfin ou Plex lu depuis son téléchargement est marqué ↓ en haut.
+- **Erreurs en français** : si un morceau ne se lit pas, un bandeau dit pourquoi (pas de connexion, serveur
+  injoignable, session expirée, fichier introuvable, format non pris en charge, chargement trop long) et propose
+  une seule action : Réessayer, Sources ou Suivant.
+- **Sur tous les écrans** : le vinyle occupe presque toute la largeur, et tout ce qui se touche est réuni en bas,
+  sous le pouce (l'artiste et ses pastilles sur une seule ligne). Sur un grand téléphone, une ligne « À suivre »
+  montre le prochain morceau (la toucher ouvre la file) ; sur un petit écran ou avec une grande police, le lecteur
+  se resserre, puis la barre du haut se pose sur les coins du disque ; en écran partagé, le disque s'efface et
+  l'onde sert à se placer. Les textes suivent la taille de police du téléphone, jusqu'à 200 %.
 - **Le fond** : trois lumières aux couleurs dominantes de la pochette (noir, blanc et gris compris), qui
   dérivent pendant la lecture, respirent avec le volume et vibrent légèrement sur les attaques.
-- **Fond au choix** (menu ⋮ › Fond) : « Lumières » (ci-dessus) ou « Pochette fluide » : la pochette fondue en
-  couleurs liquides, en plusieurs couches qui tournent lentement et réagissent au son.
+- **Fond au choix** (menu ⋮ › Fond) : « Lumières » (ci-dessus) ou « Pochette fluide » : les couleurs de la pochette
+  en nappes franches qui coulent et se poussent comme de l'huile et de l'eau, sans se mélanger, et réagissent au son.
 - Accents fixes : Menthe, Corail, Ambre, Lilas, Azur, Rose, Blanc, Noir. Vinyle Blanc en plus des autres matières.
 - **Translucide** : éclairé d'en haut à droite, le disque diffuse la lumière dans sa couleur et la projette sur le verre. **La couleur d'accent** (boutons, onde, cadran) est la couleur principale,
   secondaire ou tertiaire de la pochette, ou une couleur fixe (Menthe, Corail, Ambre, Lilas, Azur, Rose).
@@ -59,7 +75,8 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
   puis ce morceau.
 - **Vitesse** (pastille en bas à gauche) : toucher pour passer au cran suivant, glisser à gauche ou à droite
   pour une vitesse continue (×0,5 à ×2), appui long pour revenir à ×1.
-- **À l'envers** : lecture à rebours.
+- **À l'envers** (bouton à côté de la vitesse) : lecture à rebours, signalée par la pastille « ◂ À rebours »
+  sous l'artiste ; la toucher remet à l'endroit.
 - **Couleur du son** : préréglages vinyle (Vinyle, Vinyle usé, 78 tours : craquements, poussière, bruit du
   sillon) et bande (Studio, Cassette, Baladeur, Radio, Lo-fi, Grenier), et molettes pleurage, scintillement,
   saturation, souffle, lo-fi, moteur (démarrage et arrêt), craquements, bruits de mécanique. « Neuf » : son intact.
@@ -69,12 +86,21 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 - Onglets Accueil, Albums, Artistes, Morceaux, Genres, Listes et File d'attente, avec recherche. Les fichiers du
   téléphone et la musique des serveurs Jellyfin et Plex y sont mélangés : un album Plex se range à côté
   d'un album local.
-- Le bouton maison (en haut à gauche) ou Retour ramènent à l'Accueil.
+- Retour suit le chemin parcouru : ouverte depuis le lecteur (File d'attente, album ou artiste du morceau,
+  bouton Bibliothèque), un seul Retour y ramène ; « Aller à l'album » ou « à l'artiste » s'ouvre par-dessus la
+  page en cours, que Retour retrouve à la même place. Le bouton en haut à gauche dit où mène Retour : flèche,
+  maison (Accueil) ou chevron vers le bas (retour au lecteur).
+- Couleur du son ouvert depuis la bibliothèque : le fermer ramène à la bibliothèque.
 - **Accueil** : les DJ, les albums récemment écoutés, ajoutés récemment, vos listes, et des albums à redécouvrir.
 - **Affichages** (bouton en haut) : grandes pochettes, petites pochettes ou liste, réglable pour les albums,
   les artistes, les genres et les listes.
 - Artiste ou genre : la grille de ses albums, avec Lire et Aléatoire.
-- Page d'album : grande pochette, Lire, Aléatoire, morceaux numérotés.
+- Page d'album : grande pochette, Lire, Aléatoire, morceaux numérotés. Le nom de l'artiste, sous le titre,
+  ouvre sa page.
+- Le ⋮ en haut de la bibliothèque suit la page affichée : sur un album, un artiste, un genre ou une liste, il
+  ouvre ses actions (lire ensuite, ajouter à la file ou à une liste, télécharger, aller à l'artiste, vinyle de
+  l'album, DJ « Plongée » pour un artiste, renommer ou supprimer une liste) ; ailleurs, le menu de Spin. Plus
+  besoin de l'appui long, qui reste possible dans les grilles.
 - Toucher un morceau lit la liste à partir de lui ; ⋮ ou appui long : lire ensuite, ajouter à la file ou à une
   liste, lancer un DJ à partir de lui, aller à l'album ou à l'artiste.
 - **Listes de lecture** : créez les vôtres (elles peuvent mêler fichiers du téléphone, Jellyfin et Plex),
@@ -84,6 +110,7 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 - **Hors ligne** : les morceaux Jellyfin et Plex d'une liste, d'un album ou un seul morceau se téléchargent
   (fichier d'origine, sans conversion, avec la pochette) et se lisent ensuite sans réseau. Ils sont marqués ↓ et
   regroupés dans Listes › Téléchargés. Ils restent dans le dossier de l'app et sont supprimés avec elle.
+  Ils restent aussi après la déconnexion de leur serveur : toujours dans la bibliothèque, et lisibles.
 - Retour sur le lecteur : il faut appuyer deux fois pour quitter Spin.
 
 ## Les DJ
@@ -103,6 +130,8 @@ changer de DJ ou de l'arrêter ; lire un album à la main l'arrête aussi.
 - Un mini-lecteur reste en bas : toucher pour revenir au lecteur.
 - **Sources de musique** (menu ⋮) : les dossiers du téléphone et les serveurs. Spin lit la liste de la
   musique des serveurs à la connexion, puis la remet à jour toutes les 30 minutes quand on ouvre la bibliothèque.
+  « Se déconnecter… » est en bas de l'écran du serveur, à part, et demande toujours une confirmation ; Spin
+  oublie alors le jeton du serveur.
 - Genres : lus dans les étiquettes des fichiers et fournis par Jellyfin (par morceau) et Plex (par album).
 
 ## Le reste

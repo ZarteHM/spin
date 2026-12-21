@@ -35,6 +35,8 @@ final class Downloads {
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private static final Handler h = new Handler(Looper.getMainLooper());
     private static int queued, done, failed;
+    /** Clés des morceaux déjà en file : un second « Télécharger » ne les ajoute pas une deuxième fois. */
+    private static final java.util.HashSet<String> pending = new java.util.HashSet<>();
 
     private static File dir(Context c) {
         File base = c.getExternalFilesDir(Environment.DIRECTORY_MUSIC);
@@ -88,6 +90,12 @@ final class Downloads {
         return e == null || e.cover == null ? null : new File(e.cover);
     }
 
+    /** Pochette d'album enregistrée avec ses morceaux (kind, puis id de l'album), ou null. */
+    static File albumCover(Context c, int kind, String albumId) {
+        File f = new File(dir(c), "cover_" + kind + "_" + safe(albumId) + ".jpg");
+        return f.exists() ? f : null;
+    }
+
     static synchronized List<Track> all(Context c) {
         List<Track> l = new ArrayList<>();
         for (Entry e : load(c).values()) l.add(e.track);
@@ -119,19 +127,25 @@ final class Downloads {
         save(c);
     }
 
-    /** Télécharge les morceaux de serveur pas encore présents, un par un, en arrière-plan. */
-    static void download(Context c, List<Track> tracks) {
+    /** Télécharge les morceaux de serveur pas encore présents, un par un, en arrière-plan.
+     *  Renvoie le nombre de morceaux ajoutés à la file (0 : tout est déjà là ou en cours). */
+    static int download(Context c, List<Track> tracks) {
         Context app = c.getApplicationContext();
         List<Track> todo = new ArrayList<>();
-        for (Track t : tracks) if (t.kind != Track.LOCAL && !has(app, t)) todo.add(t);
-        synchronized (Downloads.class) { queued += todo.size(); }
+        synchronized (Downloads.class) {
+            for (Track t : tracks)
+                if (t.kind != Track.LOCAL && !has(app, t) && pending.add(t.key())) todo.add(t);
+            if (todo.isEmpty()) return 0;   // tout est déjà téléchargé ou en cours
+            queued += todo.size();
+        }
         status();
         for (Track t : todo) worker.execute(() -> {
             boolean ok = false;
             try { ok = fetch(app, t); } catch (Exception ignored) {}
-            synchronized (Downloads.class) { done++; if (!ok) failed++; }
+            synchronized (Downloads.class) { done++; if (!ok) failed++; pending.remove(t.key()); }
             status();
         });
+        return todo.size();
     }
 
     private static void status() {

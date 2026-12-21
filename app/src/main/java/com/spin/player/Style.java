@@ -25,6 +25,26 @@ final class Style {
     static final int TEXT3 = 0x66F4F4F6;
     static final int LINE = 0x14FFFFFF;
     static final int MINT = 0xFF7CF2C2;
+    /** Ombre portée des textes posés sur le fond animé. */
+    static final int SHADOW = 0x66000000;
+    /** Noir du voile de lisibilité (son opacité est réglée au dessin). */
+    static final int VEIL = 0xFF000000;
+    /** Une lumière noire ne se verrait pas : elle devient ce gris profond. */
+    static final int DARK_LIGHT = 0xFF3A3A44;
+    /** Opacité de TEXT pour la partie à lire de l'onde. */
+    static final int UNREAD = 0x24;
+    /** Bornes de la luminance du fond derrière l'onde (le voile du milieu la plafonne à GROUND_MAX). */
+    static final double GROUND_MIN = 0.015, GROUND_MAX = 0.04;
+    /** Luminance du fond réel derrière l'onde, écrite par BackdropView. */
+    static volatile double ground = GROUND_MIN;
+    /** Fond léger des pastilles posées sur le fond animé (vitesse). */
+    static final int FILL = 0x1AFFFFFF;
+    /** Poignée des feuilles qui montent du bas. */
+    static final int HANDLE = 0x33FFFFFF;
+    /** Actions qui détruisent (se déconnecter, tout supprimer) : texte et icône seulement, jamais en aplat. */
+    static final int DANGER = 0xFFFF7A7A;
+    /** Dégradé des pastilles sans couleur propre (Picture disc). */
+    static final int[] RAINBOW = {0xFFFF7A59, 0xFFFFC145, 0xFF7CF2C2, 0xFF5CC8FF, 0xFFB79CFF};
 
     /** Accents proposés ; le premier (0) = « d'après la pochette ». */
     static final String[] ACCENT_NAMES = {"Pochette · couleur principale", "Menthe", "Corail", "Ambre", "Lilas", "Azur", "Rose",
@@ -39,8 +59,77 @@ final class Style {
         return p != null && n < p.length && p[n] != 0 ? p[n] : fallback;
     }
 
-    /** Accent affiché (animé vers la cible quand le morceau change). */
+    /** Accent affiché (animé vers la cible quand le morceau change) : la couleur de remplissage. */
     static volatile int accent = MINT;
+    /** Encre de l'accent : traits et textes, lisible sur le fond (blanche avec l'accent Noir). */
+    static volatile int accentInk = MINT;
+    private static int inkFrom = MINT, inkMode = -1, inkVal = MINT;
+    private static double inkGround = -1;
+    private static final float[] inkHsv = new float[3];
+
+    /**
+     * Accent de remplissage et son encre, ensemble ; l'encre n'est recalculée que si l'accent, le mode
+     * ou le fond (ground) changent. Accents gris et Noir : encre blanche. Sinon ≥ 3:1 face à la partie
+     * à lire de l'onde, puis ≥ 4,5:1 face au fond réel.
+     */
+    static void setAccent(Context c, int acc) {
+        int m = accentMode(c);
+        double gr = ground;
+        if (acc != inkFrom || m != inkMode || gr != inkGround) {
+            inkFrom = acc;
+            inkMode = m;
+            inkGround = gr;
+            Color.colorToHSV(acc, inkHsv);
+            if (m == 10 || inkHsv[1] < 0.20f) inkVal = TEXT;
+            else {
+                int g = gray(gr);
+                int u = mix(g, TEXT, UNREAD / 255f) | 0xFF000000;
+                inkVal = legible(legible(acc, u, 3.0), g, 4.5);
+            }
+        }
+        accent = acc;
+        accentInk = inkVal;
+    }
+
+    /** Gris opaque de luminance relative L. */
+    static int gray(double l) {
+        double s = l <= 0.0031308 ? 12.92 * l : 1.055 * Math.pow(l, 1 / 2.4) - 0.055;
+        int v = (int) Math.round(Math.max(0, Math.min(1, s)) * 255);
+        return Color.rgb(v, v, v);
+    }
+
+    /** Remplissage à l'accent : un liseré TEXT de 1,5 dp à l'intérieur s'il a moins de 3:1 face à BG (Noir). */
+    static GradientDrawable accentRound(int color, float radius, float dp) {
+        GradientDrawable g = round(color, radius);
+        if (contrast(color | 0xFF000000, BG) < 3) g.setStroke(Math.max(1, Math.round(1.5f * dp)), TEXT);
+        return g;
+    }
+
+    /** Luminance relative WCAG (sRGB linéarisé). */
+    static double luminance(int c) {
+        return 0.2126 * lin(Color.red(c)) + 0.7152 * lin(Color.green(c)) + 0.0722 * lin(Color.blue(c));
+    }
+
+    private static double lin(int v) {
+        double s = v / 255.0;
+        return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    }
+
+    /** Rapport de contraste WCAG entre deux couleurs opaques (1 à 21). */
+    static double contrast(int a, int b) {
+        double la = luminance(a), lb = luminance(b);
+        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    }
+
+    /** La couleur, éclaircie vers le blanc par pas de 0,08 (12 au plus) jusqu'au contraste voulu sur bg. */
+    static int legible(int c, int bg, double ratio) {
+        c |= 0xFF000000;
+        for (int i = 0; i <= 12; i++) {
+            int m = i == 0 ? c : mix(c, 0xFFFFFFFF, i * 0.08f);
+            if (i == 12 || contrast(m, bg) >= ratio) return m;
+        }
+        return c;
+    }
 
     static Typeface medium() { return Typeface.create("sans-serif-medium", Typeface.NORMAL); }
     static Typeface bold() { return Typeface.create("sans-serif", Typeface.BOLD); }

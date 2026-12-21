@@ -69,6 +69,8 @@ final class LibraryPanel extends LinearLayout {
         String title, sub, right, cover, number;
         int icon;
         boolean action, current, round, warn, section;
+        /** Action qui détruit (texte et icône en Style.DANGER) ; separator : 24 dp d'espace puis un trait. */
+        boolean danger, separator;
         /** En liste : une tuile d'icône ; en grille : la pochette. */
         boolean iconTile;
         /** Carrousel horizontal (accueil) ; style : 0 pochettes, 1 cartes DJ. */
@@ -81,6 +83,11 @@ final class LibraryPanel extends LinearLayout {
     /** En-tête d'une page d'album ou de liste de morceaux. */
     static final class Header {
         String cover, title, sub;
+        /** Page d'album : l'artiste sous le titre (touchable s'il a sa page), ou null. */
+        String artist;
+        /** Sa page dans la bibliothèque, cherchée une fois (la recherche parcourt tous les artistes). */
+        String artistTarget;
+        boolean artistResolved;
         Runnable play, shuffle;
     }
 
@@ -99,7 +106,22 @@ final class LibraryPanel extends LinearLayout {
         String viewKey;
         int viewDefault = V_LARGE;
         Header header;
+        /** Racine d'un onglet (sinon page empilée). */
+        boolean root;
+        /** Identité de la page (album, artiste…) : pas deux fois de suite dans la pile. */
+        String key;
+        /** Défilement gardé quand on empile une page par-dessus. */
+        int pos, off;
+        /** Le ⋮ du haut : actions de cette page (null : menu de Spin) et sa description TalkBack. */
+        Runnable menu;
+        String menuDesc;
+        /** Morceaux de la page (pages de morceaux) ; menuNeedsTracks : ⋮ masqué quand il n'y en a pas. */
+        List<Track> tracks;
+        boolean menuNeedsTracks;
     }
+
+    /** Album aux artistes mêlés : pas de page d'artiste derrière (même texte que Library). */
+    private static final String VARIOUS = "Artistes variés";
 
     private int viewMode(Page p) {
         if (p.viewKey == null) return p.grid ? V_LARGE : V_LIST;
@@ -132,7 +154,7 @@ final class LibraryPanel extends LinearLayout {
     private final Handler h = new Handler(Looper.getMainLooper());
     private final List<Page> stack = new ArrayList<>();
     private final TextView title;
-    private final IconButton back, homeBtn, searchBtn, viewBtn;
+    private final IconButton back, homeBtn, searchBtn, viewBtn, more;
     private final EditText search;
     private final View searchBox;
     private final ListView list;
@@ -145,6 +167,10 @@ final class LibraryPanel extends LinearLayout {
     private final Adapter adapter = new Adapter();
     private List<Object> shown = new ArrayList<>();
     private int tab = T_HOME, prevTab = -1;
+    /** Ouverte depuis le lecteur : Retour sur la première page de la pile referme la bibliothèque. */
+    private boolean fromPlayer;
+    /** Au-delà, la plus ancienne page (après la racine) est oubliée. */
+    private static final int MAX_DEPTH = 12;
     private int lastQueueVersion = -1;
     private final MiniPlayer mini;
 
@@ -168,10 +194,10 @@ final class LibraryPanel extends LinearLayout {
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(dp(8), dp(8), dp(8), 0);
         back = new IconButton(c, R.drawable.ic_back, 24, "Retour");
-        back.setOnClickListener(v -> back());
+        back.setOnClickListener(v -> back());   // exactement comme la touche Retour
         top.addView(back, new LayoutParams(dp(48), dp(48)));
         homeBtn = new IconButton(c, R.drawable.ic_home, 24, "Accueil");
-        homeBtn.setOnClickListener(v -> showTab(T_HOME));
+        homeBtn.setOnClickListener(v -> selectTab(T_HOME));
         top.addView(homeBtn, new LayoutParams(dp(48), dp(48)));
         title = new TextView(c);
         title.setTextColor(Style.TEXT);
@@ -184,10 +210,16 @@ final class LibraryPanel extends LinearLayout {
         viewBtn.setOnClickListener(v -> cycleView());
         top.addView(viewBtn, new LayoutParams(dp(48), dp(48)));
         searchBtn = new IconButton(c, R.drawable.ic_search, 24, "Rechercher");
+        searchBtn.setColor(Style.TEXT2);
         searchBtn.setOnClickListener(v -> toggleSearch());
         top.addView(searchBtn, new LayoutParams(dp(48), dp(48)));
-        IconButton more = new IconButton(c, R.drawable.ic_more, 24, "Menu");
-        more.setOnClickListener(v -> host.showMenu());
+        more = new IconButton(c, R.drawable.ic_more, 24, "Menu de Spin");
+        // le ⋮ ouvre les actions de la page affichée (album, artiste, liste…), sinon le menu de Spin
+        more.setOnClickListener(v -> {
+            Page pg = stack.isEmpty() ? null : top();
+            if (pg != null && pg.menu != null) pg.menu.run();
+            else host.showMenu();
+        });
         top.addView(more, new LayoutParams(dp(48), dp(48)));
         addView(top, new LayoutParams(-1, -2));
 
@@ -206,7 +238,7 @@ final class LibraryPanel extends LinearLayout {
             tv.setTypeface(Style.medium());
             tv.setGravity(Gravity.CENTER);
             tv.setPadding(dp(12), 0, dp(12), dp(4));
-            tv.setOnClickListener(v -> showTab(t));
+            tv.setOnClickListener(v -> selectTab(t));
             tabs.addView(tv, new LayoutParams(-2, dp(44)));
             tabViews.add(tv);
         }
@@ -300,7 +332,7 @@ final class LibraryPanel extends LinearLayout {
         t.setPadding(Math.round(20 * d), 0, Math.round(22 * d), 0);
         int fg = primary ? Style.onAccent(Style.accent) : Style.TEXT;
         t.setTextColor(fg);
-        t.setBackground(Style.ripple(Style.round(primary ? Style.accent : Style.SURFACE2, 24 * d), 24 * d));
+        t.setBackground(Style.ripple(primary ? Style.accentRound(Style.accent, 24 * d, d) : Style.round(Style.SURFACE2, 24 * d), 24 * d));
         if (icon != 0) {
             Drawable ic = c.getDrawable(icon).mutate();
             ic.setTint(fg);
@@ -323,19 +355,49 @@ final class LibraryPanel extends LinearLayout {
     }
 
     // ---------- navigation ----------
+    /** Toucher un onglet (ou Accueil) : on navigue par les onglets, Retour suit la règle des onglets. */
+    private void selectTab(int t) {
+        fromPlayer = false;
+        showTab(t);
+    }
+
     void showTab(int t) {
         if (t == T_SOURCES && tab != T_SOURCES) prevTab = getVisibility() == VISIBLE ? tab : -1;
+        markTab(t);
+        revealTab();
+        stack.clear();
+        push(rootPage(t));
+    }
+
+    /** Onglet souligné, sans changer de page. */
+    private void markTab(int t) {
         tab = t;
         for (int i = 0; i < tabViews.size(); i++) {
             TextView tv = tabViews.get(i);
             boolean on = i == t;
             tv.setTextColor(on ? Style.TEXT : Style.TEXT3);
-            tv.setBackground(on ? new Underline(Style.accent, d) : null);
+            tv.setBackground(on ? new Underline(Style.accentInk, d) : null);
         }
-        revealTab();
-        stack.clear();
-        push(root(t));
     }
+
+    private Page rootPage(int t) {
+        Page p = root(t);
+        p.root = true;
+        return p;
+    }
+
+    /**
+     * La bibliothèque s'ouvre depuis le lecteur sur la page qu'elle montrait : seule cette page reste dans la pile,
+     * un Retour y ramène au lecteur (on n'y revoit pas des pages de la visite précédente).
+     */
+    void enterFromPlayer() {
+        fromPlayer = true;
+        prevTab = -1;
+        while (stack.size() > 1) stack.remove(0);
+    }
+
+    /** Sur la racine d'un onglet (et non sur une page empilée). */
+    private boolean atRoot() { return !stack.isEmpty() && stack.size() == 1 && top().root; }
 
     int tab() { return tab; }
 
@@ -353,22 +415,41 @@ final class LibraryPanel extends LinearLayout {
     }
 
     private void push(Page p) {
+        // même page déjà en haut : on ne l'empile pas une seconde fois
+        if (p.key != null && !stack.isEmpty() && p.key.equals(top().key)) return;
+        if (!stack.isEmpty()) {
+            // on retrouvera la page de dessous où on l'a laissée
+            Page under = top();
+            under.pos = list.getFirstVisiblePosition();
+            View v0 = list.getChildAt(0);
+            under.off = v0 == null ? 0 : v0.getTop();
+        }
         stack.add(p);
+        if (stack.size() > MAX_DEPTH) stack.remove(1);
         if (searchBox.getVisibility() == VISIBLE) { search.setText(""); searchBox.setVisibility(GONE); hideKeyboard(); }
         render();
     }
 
+    /** Vrai quand Retour (recherche fermée) referme la bibliothèque. */
+    private boolean backCloses() {
+        if (stack.size() > 1) return false;
+        if (atRoot() && tab == T_SOURCES && prevTab >= 0) return false;
+        if (fromPlayer) return true;
+        return !atRoot() || tab == T_HOME || tab == T_SOURCES;
+    }
+
     boolean back() {
         if (searchBox.getVisibility() == VISIBLE) { toggleSearch(); return true; }
-        if (stack.size() == 1 && tab == T_SOURCES && prevTab >= 0) { showTab(prevTab); return true; }
-        if (stack.size() == 1 && tab != T_HOME && tab != T_SOURCES) { showTab(T_HOME); return true; }
         if (stack.size() > 1) {
             stack.remove(stack.size() - 1);
             Page p = top();
             if (p.reload != null) p.reload.run();
             render();
+            list.setSelectionFromTop(p.pos, p.off);
             return true;
         }
+        if (atRoot() && tab == T_SOURCES && prevTab >= 0) { showTab(prevTab); return true; }
+        if (!backCloses()) { showTab(T_HOME); return true; }
         host.close();
         return false;
     }
@@ -377,13 +458,13 @@ final class LibraryPanel extends LinearLayout {
 
     void refresh() {
         if (stack.isEmpty()) return;
-        if (stack.size() == 1) {
+        if (atRoot()) {
             // on garde la position de défilement (l'index des serveurs peut arriver pendant qu'on fait défiler)
             int first = list.getFirstVisiblePosition();
             View v0 = list.getChildAt(0);
             int topY = v0 == null ? 0 : v0.getTop();
             stack.clear();
-            stack.add(root(tab));
+            stack.add(rootPage(tab));
             render();
             list.setSelectionFromTop(first, topY);
             return;
@@ -395,7 +476,7 @@ final class LibraryPanel extends LinearLayout {
     /** Appelé régulièrement : mini-lecteur et file d'attente suivent la lecture. */
     void tick() {
         mini.update();
-        if (tab == T_QUEUE && stack.size() == 1 && player.version != lastQueueVersion) {
+        if (tab == T_QUEUE && atRoot() && player.version != lastQueueVersion) {
             lastQueueVersion = player.version;
             int first = list.getFirstVisiblePosition();
             View v0 = list.getChildAt(0);
@@ -422,15 +503,22 @@ final class LibraryPanel extends LinearLayout {
 
     private void render() {
         Page p = top();
-        boolean nested = stack.size() > 1 || tab == T_SOURCES;
+        boolean nested = !p.root || tab == T_SOURCES;
         title.setText(p.title);
         title.setTextSize(nested ? 20 : 30);
         title.setTypeface(nested ? Style.bold() : Style.black());
-        back.setVisibility(nested ? VISIBLE : GONE);
-        boolean home = !nested && tab != T_HOME;
+        // le bouton en haut à gauche dit où mène Retour : chevron vers le bas quand il referme la bibliothèque
+        boolean closes = backCloses();
+        back.setIcon(closes ? R.drawable.ic_collapse : R.drawable.ic_back);
+        back.setContentDescription(closes ? "Revenir au lecteur" : "Retour");
+        boolean showBack = nested || closes;
+        back.setVisibility(showBack ? VISIBLE : GONE);
+        // Accueil : à la racine d'un onglet, ou pour rejoindre les onglets depuis une page ouverte du lecteur
+        boolean home = closes ? nested : !nested && tab != T_HOME;
         homeBtn.setVisibility(home ? VISIBLE : GONE);
-        title.setPadding(nested || home ? dp(4) : dp(12), 0, dp(8), 0);
+        title.setPadding(showBack || home ? dp(4) : dp(12), 0, dp(8), 0);
         tabScroll.setVisibility(nested ? GONE : VISIBLE);
+        updateMore();
         View old = content.findViewWithTag("form");
         if (old != null) content.removeView(old);
         if (p.form != null) {
@@ -447,6 +535,15 @@ final class LibraryPanel extends LinearLayout {
         list.setVisibility(VISIBLE);
         filter();
         list.setSelection(0);
+    }
+
+    /** Le ⋮ du haut suit la page : sa description, et masqué sur une liste vide sans action. */
+    private void updateMore() {
+        Page p = top();
+        boolean own = p.menu != null;
+        boolean hide = own && p.menuNeedsTracks && (p.tracks == null || p.tracks.isEmpty());
+        more.setVisibility(hide ? GONE : VISIBLE);
+        more.setContentDescription(own ? p.menuDesc : "Menu de Spin");
     }
 
     private static String fold(String s) {
@@ -573,8 +670,14 @@ final class LibraryPanel extends LinearLayout {
         hd.cover = !showAlbum && !tracks.isEmpty() ? coverKey(tracks.get(0)) : null;
         String artist = !tracks.isEmpty() ? tracks.get(0).artist : null;
         for (Track t : tracks) if (artist != null && !artist.equals(t.artist)) { artist = null; break; }
-        hd.sub = (!showAlbum && artist != null ? artist + " · " : "") + Library.count(tracks.size())
-                + (total > 0 ? " · " + Track.clock(total) : "");
+        p.tracks = tracks;
+        // page d'album : l'artiste a sa propre ligne (touchable), l'information vient dessous
+        if (!showAlbum && !tracks.isEmpty()) {
+            boolean mixed = false;
+            for (Track t : tracks) if (!TextUtils.equals(t.artist, tracks.get(0).artist)) { mixed = true; break; }
+            hd.artist = mixed ? VARIOUS : artist;
+        }
+        hd.sub = Library.count(tracks.size()) + (total > 0 ? " · " + Track.clock(total) : "");
         hd.play = () -> { player.playList(tracks, 0, false); host.close(); };
         hd.shuffle = () -> { player.playList(tracks, -1, true); host.close(); };
         p.header = hd;
@@ -689,7 +792,7 @@ final class LibraryPanel extends LinearLayout {
         r.sub = g.artist != null ? g.artist : "";
         r.cover = coverKey(g.tracks.get(0));
         r.click = () -> push(albumPage(g));
-        r.longClick = () -> albumMenu(g);
+        r.longClick = () -> albumMenu(g, false);
         return r;
     }
 
@@ -800,7 +903,7 @@ final class LibraryPanel extends LinearLayout {
         if (pl.editable() && !pl.tracks.isEmpty()) r.cover = coverKey(pl.tracks.get(0));
         r.iconTile = r.cover == null;
         r.click = () -> openPlaylist(pl);
-        if (pl.editable()) r.longClick = () -> playlistMenu(pl);
+        if (pl.editable()) r.longClick = () -> playlistMenu(pl, false);
         return r;
     }
 
@@ -824,7 +927,7 @@ final class LibraryPanel extends LinearLayout {
         List<Track> off = Downloads.all(c);
         if (!off.isEmpty()) {
             Row dl = action(R.drawable.ic_down, "Téléchargés", Library.count(off.size()) + " · " + Downloads.size(c, off) + " · écoutables sans réseau",
-                    () -> push(trackPage("Téléchargés", Downloads.all(c), true, null)));
+                    () -> push(downloadsPage()));
             dl.action = false;
             dl.iconTile = true;
             p.rows.add(dl);
@@ -837,7 +940,7 @@ final class LibraryPanel extends LinearLayout {
         boolean servers = Jellyfin.connected(c) || Plex.connected(c);
         if (servers && !remoteAsked) {
             remoteAsked = true;
-            Playlists.refreshRemote(c, () -> { if (tab == T_PLAYLISTS && stack.size() == 1) refresh(); });
+            Playlists.refreshRemote(c, () -> { if (tab == T_PLAYLISTS && atRoot()) refresh(); });
         }
         List<Playlists.Pl> rem = Playlists.remote();
         for (int kind : new int[]{Playlists.JELLYFIN, Playlists.PLEX}) {
@@ -872,7 +975,43 @@ final class LibraryPanel extends LinearLayout {
             fillTracks(p, Likes.all(getContext()), true);
             p.header.title = "Titres aimés";
         };
+        p.menu = () -> listMenu("Titres aimés", p.tracks);
+        p.menuDesc = "Actions de la liste";
+        p.menuNeedsTracks = true;
         return p;
+    }
+
+    /** Les morceaux téléchargés, lisibles sans réseau (même serveur déconnecté). */
+    private Page downloadsPage() {
+        Context c = getContext();
+        Page p = trackPage("Téléchargés", Downloads.all(c), true, "Aucun morceau téléchargé.");
+        p.emptyIcon = R.drawable.ic_down;
+        p.reload = () -> fillTracks(p, Downloads.all(c), true);
+        p.menu = () -> {
+            List<Track> all = p.tracks;
+            Sheet sh = new Sheet(c).title("Téléchargés", Library.count(all.size()) + " · " + Downloads.size(c, all));
+            playItems(sh, all, true);
+            sh.danger(R.drawable.ic_remove, "Tout supprimer…", null, () -> confirmDeleteDownloads(all));
+            sh.show();
+        };
+        p.menuDesc = "Actions des téléchargements";
+        p.menuNeedsTracks = true;
+        return p;
+    }
+
+    private void confirmDeleteDownloads(List<Track> all) {
+        Context c = getContext();
+        String n = all.size() > 1 ? "les " + all.size() + " morceaux téléchargés" : "le morceau téléchargé";
+        new Sheet(c).title("Supprimer " + n + " ?", (all.size() > 1 ? "Ils ne s'écouteront" : "Il ne s'écoutera")
+                        + " plus sans réseau. " + Downloads.size(c, all) + " seront libérés.")
+                .danger(R.drawable.ic_remove, "Supprimer", null, () -> {
+                    Downloads.remove(c, all);
+                    host.toast("Téléchargements supprimés");
+                    if (stack.size() > 1) { back(); if (atRoot()) refresh(); }
+                    else showTab(T_PLAYLISTS);   // page ouverte seule
+                })
+                .add(R.drawable.ic_close, "Annuler", null)
+                .show();
     }
 
     private void openPlaylist(Playlists.Pl pl) {
@@ -900,7 +1039,7 @@ final class LibraryPanel extends LinearLayout {
         int at = p.rows.isEmpty() || !p.rows.get(0).action ? 0 : 1;
         if (have < server) p.rows.add(at, action(R.drawable.ic_down, "Télécharger pour l'écoute hors ligne",
                 have > 0 ? have + " sur " + server + " déjà sur le téléphone" : Library.count(server) + " à télécharger",
-                () -> { Downloads.download(getContext(), tracks); host.toast("Téléchargement lancé"); }));
+                () -> host.toast(Downloads.download(getContext(), tracks) > 0 ? "Téléchargement lancé" : "Déjà téléchargé ou en cours")));
         else p.rows.add(at, action(R.drawable.ic_down, "Disponible hors ligne", Library.count(have) + " · " + Downloads.size(getContext(), tracks)
                 + " · toucher pour supprimer", () -> new AlertDialog.Builder(getContext()).setTitle("Supprimer les téléchargements ?")
                 .setMessage("Les morceaux resteront écoutables en ligne.")
@@ -931,31 +1070,42 @@ final class LibraryPanel extends LinearLayout {
                         render();
                     });
                 }
-                p.rows.add(0, action(R.drawable.ic_edit, "Modifier la liste", "Renommer ou supprimer", () -> playlistMenu(pl)));
+                p.rows.add(0, action(R.drawable.ic_edit, "Modifier la liste", "Renommer ou supprimer", () -> playlistMenu(pl, true)));
                 addDownloadRow(p, cur);
             };
             p.reload = fill;
             fill.run();
-        } else addDownloadRow(p, tracks);
+            p.menu = () -> playlistMenu(pl, true);
+        } else {
+            addDownloadRow(p, tracks);
+            p.menu = () -> listMenu(pl.name, p.tracks);
+            p.menuNeedsTracks = true;   // liste de serveur vide : rien à proposer
+        }
+        p.menuDesc = "Actions de la liste";
         return p;
     }
 
-    private void playlistMenu(Playlists.Pl pl) {
+    /** Menu d'une liste de Spin ; fromPage : ouvert depuis sa page (Lire et Aléatoire y sont déjà). */
+    private void playlistMenu(Playlists.Pl pl, boolean fromPage) {
         Context c = getContext();
-        new Sheet(c).title(pl.name, Library.count(pl.tracks.size()))
-                .add(R.drawable.ic_play, "Lire", () -> { if (!pl.tracks.isEmpty()) { player.playList(new ArrayList<>(pl.tracks), 0, false); host.close(); } })
-                .add(R.drawable.ic_shuffle, "Lire en aléatoire", () -> { if (!pl.tracks.isEmpty()) { player.playList(new ArrayList<>(pl.tracks), -1, true); host.close(); } })
-                .add(R.drawable.ic_edit, "Renommer", () -> askName("Renommer la liste", pl.name, n -> {
+        List<Track> tracks = new ArrayList<>(pl.tracks);
+        Sheet sh = new Sheet(c).title(pl.name, Library.count(pl.tracks.size()))
+                .art(tracks.isEmpty() ? null : cachedArt(coverKey(tracks.get(0))));
+        playItems(sh, tracks, fromPage);
+        downloadItem(sh, tracks);
+        sh.add(R.drawable.ic_edit, "Renommer…", () -> askName("Renommer la liste", pl.name, n -> {
                     pl.name = n;
                     Playlists.save(c);
-                    if (stack.size() > 1 && top().reload != null) { top().reload.run(); render(); } else refresh();
+                    if (!atRoot() && top().reload != null) { top().reload.run(); render(); } else refresh();
                 }))
-                .add(R.drawable.ic_remove, "Supprimer la liste", () -> new AlertDialog.Builder(c)
+                .danger(R.drawable.ic_remove, "Supprimer la liste…", null, () -> new AlertDialog.Builder(c)
                         .setTitle("Supprimer « " + pl.name + " » ?")
                         .setMessage("Les morceaux restent dans la bibliothèque.")
                         .setPositiveButton("Supprimer", (dl, w) -> {
                             Playlists.delete(c, pl);
-                            if (stack.size() > 1) back(); else refresh();
+                            if (stack.size() > 1) back();
+                            else if (!atRoot()) showTab(T_PLAYLISTS);   // liste ouverte seule depuis le lecteur
+                            else refresh();
                         })
                         .setNegativeButton("Annuler", null).show())
                 .show();
@@ -988,7 +1138,7 @@ final class LibraryPanel extends LinearLayout {
             r.sub = g.artist != null ? g.artist : "";
             r.cover = coverKey(g.tracks.get(0));
             r.click = () -> push(albumPage(g));
-            r.longClick = () -> albumMenu(g);
+            r.longClick = () -> albumMenu(g, false);
             p.rows.add(r);
         }
         return p;
@@ -998,21 +1148,61 @@ final class LibraryPanel extends LinearLayout {
         Page p = trackPage(g.name, g.tracks, false, null);
         addDownloadRow(p, g.tracks);
         p.reload = () -> { fillTracks(p, g.tracks, false); addDownloadRow(p, g.tracks); };
+        p.key = "album:" + g.key;
+        p.menu = () -> albumMenu(g, true);
+        p.menuDesc = "Actions de l'album";
         return p;
     }
 
-    /** Menu d'un album : celui d'un groupe, plus le vinyle propre à l'album. */
-    private void albumMenu(Library.Group g) {
-        groupMenu(g.name, g.tracks, sh -> sh.add(R.drawable.ic_album, "Vinyle de cet album…",
-                Style.hasAlbumVinyl(getContext(), g.tracks.get(0)) ? Style.VINYL_NAMES[Style.vinylFor(getContext(), g.tracks.get(0))] : "Comme les autres",
-                () -> MainActivity.showAlbumVinyl(getContext(), g.tracks.get(0), null)));
+    /** Menu d'un album : celui d'un groupe, plus l'artiste et le vinyle propre à l'album. */
+    private void albumMenu(Library.Group g, boolean fromPage) {
+        String artist = artistPage(g.artist);
+        groupMenu(g.name, g.tracks, fromPage, sh -> {
+            if (artist != null) sh.add(R.drawable.ic_person, "Aller à l'artiste", artist, () -> goArtist(artist));
+            sh.add(R.drawable.ic_album, "Vinyle de cet album…",
+                    Style.hasAlbumVinyl(getContext(), g.tracks.get(0)) ? Style.VINYL_NAMES[Style.vinylFor(getContext(), g.tracks.get(0))] : "Comme les autres",
+                    () -> MainActivity.showAlbumVinyl(getContext(), g.tracks.get(0), null));
+        });
     }
 
-    private Page groupAlbums(Library.Group g) {
+    /** Menu d'un artiste (avec le DJ « Plongée ») ou d'un genre. */
+    private void artistOrGenreMenu(Library.Group g, boolean artist, boolean fromPage) {
+        groupMenu(g.name, g.tracks, fromPage, !artist || g.tracks.isEmpty() ? null : sh ->
+                sh.add(R.drawable.ic_dj, "Lancer un DJ « " + DJ.NAMES[DJ.PLONGEE] + " »", DJ.DESCS[DJ.PLONGEE],
+                        () -> startDj(DJ.PLONGEE, g.tracks.get(0))));
+    }
+
+    private Page groupAlbums(Library.Group g, boolean artist) {
         List<Track> sorted = new ArrayList<>();
         List<Library.Group> albums = Library.albums(g.tracks);
         for (Library.Group a : albums) sorted.addAll(a.tracks);
-        return albumsPage(g.name, albums, sorted);
+        Page p = albumsPage(g.name, albums, sorted);
+        p.key = (artist ? "artist:" : "genre:") + g.name;
+        p.menu = () -> artistOrGenreMenu(g, artist, true);
+        p.menuDesc = artist ? "Actions de l'artiste" : "Actions du genre";
+        return p;
+    }
+
+    /** Nom de la page d'artiste de la bibliothèque pour ce nom (« A, B » : la page de A), ou null. */
+    private String artistPage(String name) {
+        if (name == null || name.isEmpty() || VARIOUS.equals(name)) return null;
+        List<Library.Group> all = Library.artists(getContext());
+        for (Library.Group g : all) if (g.name.equalsIgnoreCase(name)) return g.name;
+        String first = name.split("\\s*(,|&|;| feat\\.? | ft\\.? )\\s*")[0].trim();
+        if (first.isEmpty() || first.equalsIgnoreCase(name)) return null;
+        for (Library.Group g : all) if (g.name.equalsIgnoreCase(first)) return g.name;
+        return null;
+    }
+
+    /** Vrai si la page juste dessous est celle de cet artiste (Retour y mène déjà). */
+    private boolean cameFromArtist(String name) {
+        return stack.size() >= 2 && ("artist:" + name).equalsIgnoreCase(stack.get(stack.size() - 2).key);
+    }
+
+    /** Aller à l'artiste : on revient sur sa page si on en vient, sinon elle s'empile. */
+    private void goArtist(String name) {
+        if (cameFromArtist(name)) back();
+        else openArtist(name);
     }
 
     /** L'album du morceau : même clé, sinon l'album qui contient ce morceau, sinon même nom et même artiste. */
@@ -1038,12 +1228,9 @@ final class LibraryPanel extends LinearLayout {
         if (t == null) return false;
         Library.Group g = findAlbum(t);
         if (g != null) {
-            {
-                if (tab != T_ALBUMS) showTab(T_ALBUMS);
-                else while (stack.size() > 1) stack.remove(stack.size() - 1);
-                push(albumPage(g));
-                return true;
-            }
+            if (getVisibility() != VISIBLE) startFromPlayer();
+            push(albumPage(g));   // dans la bibliothèque : la page s'empile, l'onglet ne change pas
+            return true;
         }
         host.toast("Cet album n'est pas dans la bibliothèque");
         return false;
@@ -1054,13 +1241,20 @@ final class LibraryPanel extends LinearLayout {
         if (name == null || name.isEmpty()) return false;
         for (Library.Group g : Library.artists(getContext()))
             if (g.name.equalsIgnoreCase(name)) {
-                if (tab != T_ARTISTS) showTab(T_ARTISTS);
-                else while (stack.size() > 1) stack.remove(stack.size() - 1);
-                push(groupAlbums(g));
+                if (getVisibility() != VISIBLE) startFromPlayer();
+                push(groupAlbums(g, true));
                 return true;
             }
         host.toast("Cet artiste n'est pas dans la bibliothèque");
         return false;
+    }
+
+    /** Album ou artiste du morceau en cours ouvert du lecteur : la pile ne contient que cette page. */
+    private void startFromPlayer() {
+        fromPlayer = true;
+        prevTab = -1;
+        if (tab == T_SOURCES) markTab(T_HOME);   // les Sources ne restent pas « dessous »
+        stack.clear();
     }
 
     /** Liste d'artistes ou de genres ; chacun ouvre la grille de ses albums. */
@@ -1080,27 +1274,50 @@ final class LibraryPanel extends LinearLayout {
                 r.iconTile = true;
                 r.icon = R.drawable.ic_tag;
             }
-            r.click = () -> push(groupAlbums(g));
-            r.longClick = () -> groupMenu(g.name, g.tracks);
+            r.click = () -> push(groupAlbums(g, artists));
+            r.longClick = () -> artistOrGenreMenu(g, artists, false);
             p.rows.add(r);
         }
         return p;
     }
 
-    private void groupMenu(String name, List<Track> tracks) { groupMenu(name, tracks, null); }
-
-    private void groupMenu(String name, List<Track> tracks, java.util.function.Consumer<Sheet> extra) {
+    /**
+     * Menu d'un groupe de morceaux (album, artiste, genre). fromPage : ouvert par le ⋮ de sa page,
+     * dont l'en-tête a déjà Lire et Aléatoire ; par un appui long, ils sont en tête du menu.
+     */
+    private void groupMenu(String name, List<Track> tracks, boolean fromPage, java.util.function.Consumer<Sheet> extra) {
         Sheet sh = new Sheet(getContext());
-        sh.title(name, Library.count(tracks.size())).art(tracks.isEmpty() ? null : cachedArt(coverKey(tracks.get(0))))
-                .add(R.drawable.ic_play, "Lire", () -> { player.playList(tracks, 0, false); host.close(); })
-                .add(R.drawable.ic_shuffle, "Lire en aléatoire", () -> { player.playList(tracks, -1, true); host.close(); })
-                .add(R.drawable.ic_queue_add, "Ajouter à la file", () -> {
-                    for (Track t : tracks) player.enqueue(t);
-                    host.toast(tracks.size() > 1 ? tracks.size() + " morceaux ajoutés à la file" : "Ajouté à la file");
-                })
-                .add(R.drawable.ic_playlist, "Ajouter à une liste…", () -> addToPlaylist(tracks));
+        sh.title(name, Library.count(tracks.size())).art(tracks.isEmpty() ? null : cachedArt(coverKey(tracks.get(0))));
+        playItems(sh, tracks, fromPage);
+        sh.add(R.drawable.ic_playlist, "Ajouter à une liste…", () -> addToPlaylist(tracks));
         downloadItem(sh, tracks);
         if (extra != null) extra.accept(sh);
+        sh.show();
+    }
+
+    /** Lire et Aléatoire (appui long seulement), puis Lire ensuite et Ajouter à la file. */
+    private void playItems(Sheet sh, List<Track> tracks, boolean fromPage) {
+        if (tracks.isEmpty()) return;
+        if (!fromPage) {
+            sh.add(R.drawable.ic_play, "Lire", () -> { player.playList(tracks, 0, false); host.close(); });
+            sh.add(R.drawable.ic_shuffle, "Lire en aléatoire", () -> { player.playList(tracks, -1, true); host.close(); });
+        }
+        sh.add(R.drawable.ic_play_next, "Lire ensuite", () -> {
+            player.playNext(new ArrayList<>(tracks));
+            host.toast(tracks.size() > 1 ? tracks.size() + " morceaux lus juste après le morceau en cours" : "Lu juste après le morceau en cours");
+        });
+        sh.add(R.drawable.ic_queue_add, "Ajouter à la file", () -> {
+            for (Track t : tracks) player.enqueue(t);
+            host.toast(tracks.size() > 1 ? tracks.size() + " morceaux ajoutés à la file" : "Ajouté à la file");
+        });
+    }
+
+    /** Menu d'une page de morceaux sans autre action (Titres aimés, liste d'un serveur). */
+    private void listMenu(String name, List<Track> tracks) {
+        Sheet sh = new Sheet(getContext());
+        sh.title(name, Library.count(tracks.size())).art(tracks.isEmpty() ? null : cachedArt(coverKey(tracks.get(0))));
+        playItems(sh, tracks, true);
+        downloadItem(sh, tracks);
         sh.show();
     }
 
@@ -1112,10 +1329,47 @@ final class LibraryPanel extends LinearLayout {
         if (have < server)
             sh.add(R.drawable.ic_down, "Télécharger pour l'écoute hors ligne",
                     have > 0 ? have + " sur " + server + " déjà sur le téléphone" : Library.count(server) + " · sans réseau ensuite",
-                    () -> { Downloads.download(getContext(), tracks); host.toast("Téléchargement lancé"); });
+                    () -> host.toast(Downloads.download(getContext(), tracks) > 0 ? "Téléchargement lancé" : "Déjà téléchargé ou en cours"));
         if (have > 0)
             sh.add(R.drawable.ic_remove, "Supprimer les téléchargements", Library.count(have) + " · " + Downloads.size(getContext(), tracks),
                     () -> { Downloads.remove(getContext(), tracks); host.toast("Téléchargements supprimés"); refresh(); });
+    }
+
+    /** 24 dp d'espace et un trait : isole une action qui détruit en bas de l'écran. */
+    private Row separator() {
+        Row r = new Row();
+        r.title = "";
+        r.section = true;
+        r.separator = true;
+        return r;
+    }
+
+    /** Dernière ligne d'un écran de serveur : « Se déconnecter… », séparée et en DANGER. */
+    private void addLogout(Page p, String title, String sub, boolean plex) {
+        p.rows.add(separator());
+        Row r = action(R.drawable.ic_logout, title, sub, () -> confirmLogout(plex));
+        r.danger = true;
+        p.rows.add(r);
+    }
+
+    /** Toujours confirmé : les téléchargements restent, le jeton est oublié. */
+    private void confirmLogout(boolean plex) {
+        String name = plex ? "Plex" : "Jellyfin";
+        new Sheet(getContext())
+                .title("Se déconnecter de " + name + " ?", "Sa musique disparaîtra de la bibliothèque, sauf les morceaux téléchargés : "
+                        + "ils restent sur le téléphone et s'écoutent sans réseau (Listes › Téléchargés).")
+                .danger(R.drawable.ic_logout, "Se déconnecter", null, () -> {
+                    Context c = getContext();
+                    if (plex) Plex.logout(c); else Jellyfin.logout(c);
+                    Playlists.forget(plex ? Playlists.PLEX : Playlists.JELLYFIN);
+                    host.toast("Déconnecté de " + name);
+                    // retour à Sources (sous laquelle on était), redessinée sans ce serveur
+                    while (stack.size() > 1) stack.remove(stack.size() - 1);
+                    serverChanged();
+                    if (tab != T_SOURCES) showTab(T_SOURCES);
+                })
+                .add(R.drawable.ic_close, "Annuler", null)
+                .show();
     }
 
     private Row section(String title) {
@@ -1171,7 +1425,16 @@ final class LibraryPanel extends LinearLayout {
     /** L'index des serveurs a avancé ou changé : on met à jour la page affichée. */
     void indexChanged() {
         if (stack.isEmpty()) return;
-        if (stack.size() == 1 && tab != T_QUEUE) refresh();
+        if (atRoot()) { if (tab != T_QUEUE) refresh(); return; }
+        // dans la pile : elle est gardée, la page du haut est rechargée sur place
+        Page p = top();
+        if (p.reload == null || p.form != null) return;
+        int first = list.getFirstVisiblePosition();
+        View v0 = list.getChildAt(0);
+        int topY = v0 == null ? 0 : v0.getTop();
+        p.reload.run();
+        filter();
+        list.setSelectionFromTop(first, topY);
     }
 
     /** Après connexion ou déconnexion d'un serveur. */
@@ -1192,7 +1455,7 @@ final class LibraryPanel extends LinearLayout {
                 player.stopDj();
                 host.toast("DJ arrêté : la file s'arrêtera après le dernier morceau");
             });
-            dj.tint = Style.accent;
+            dj.tint = Style.accentInk;
             p.rows.add(dj);
         }
         if (!q.isEmpty()) p.rows.add(action(R.drawable.ic_playlist, "Enregistrer comme liste", null, () ->
@@ -1324,11 +1587,7 @@ final class LibraryPanel extends LinearLayout {
         p.rows.add(action(R.drawable.ic_library, "Bibliothèque", Servers.status(c, false), null));
         p.rows.add(action(R.drawable.ic_refresh, "Relire le serveur", null,
                 () -> { Servers.refresh(c, true, this::indexChanged); host.toast("Lecture du serveur…"); back(); }));
-        p.rows.add(action(R.drawable.ic_logout, "Se déconnecter", null, () -> {
-            Jellyfin.logout(c);
-            stack.remove(stack.size() - 1);
-            serverChanged();
-        }));
+        addLogout(p, "Se déconnecter…", null, false);
         return p;
     }
 
@@ -1443,8 +1702,7 @@ final class LibraryPanel extends LinearLayout {
                             () -> pickServer(s)));
                 }
                 p.rows.add(action(R.drawable.ic_keyboard, "Entrer l'adresse du serveur", "Ex. : 192.168.1.20:32400", this::askPlexAddress));
-                p.rows.add(action(R.drawable.ic_logout, "Se déconnecter de Plex", "Pour vous reconnecter avec un autre compte",
-                        () -> { Plex.logout(getContext()); serverChanged(); }));
+                addLogout(p, "Se déconnecter de Plex…", "Pour vous reconnecter avec un autre compte", true);
                 if (!stack.isEmpty() && top() == p) filter();
                 new Thread(() -> {
                     String acc;
@@ -1525,11 +1783,7 @@ final class LibraryPanel extends LinearLayout {
             stack.remove(stack.size() - 1);
             push(plexServers());
         }));
-        p.rows.add(action(R.drawable.ic_logout, "Se déconnecter", null, () -> {
-            Plex.logout(c);
-            stack.remove(stack.size() - 1);
-            serverChanged();
-        }));
+        addLogout(p, "Se déconnecter…", null, true);
         return p;
     }
 
@@ -1546,7 +1800,11 @@ final class LibraryPanel extends LinearLayout {
             Bitmap bm = null;
             try {
                 byte[] data;
-                if (key.startsWith("jf:")) data = Jellyfin.fetch(getContext(), Jellyfin.imageUrl(getContext(), key.substring(3), size));
+                // pochette enregistrée avec les téléchargements : sans réseau, même serveur déconnecté
+                java.io.File off = key.startsWith("jf:") ? Downloads.albumCover(getContext(), Track.JELLYFIN, key.substring(3))
+                        : key.startsWith("px:") ? Downloads.albumCover(getContext(), Track.PLEX, key.substring(3)) : null;
+                if (off != null) data = java.nio.file.Files.readAllBytes(off.toPath());
+                else if (key.startsWith("jf:")) data = Jellyfin.fetch(getContext(), Jellyfin.imageUrl(getContext(), key.substring(3), size));
                 else if (key.startsWith("px:")) data = Plex.fetch(getContext(), Plex.imageUrl(getContext(), key.substring(3), size));
                 else {
                     MediaMetadataRetriever r = new MediaMetadataRetriever();
@@ -1689,6 +1947,20 @@ final class LibraryPanel extends LinearLayout {
             v = row;
         } else hd = (Holder) v.getTag();
 
+        if (r.separator) {
+            // 24 dp d'espace puis un trait de 1 dp, marges de 16 dp
+            for (View x : new View[]{hd.num, hd.art, hd.title, hd.sub, hd.right, hd.more}) x.setVisibility(GONE);
+            int line = Math.max(1, dp(1));
+            v.setBackground(new android.graphics.drawable.InsetDrawable(
+                    new android.graphics.drawable.ColorDrawable(Style.LINE), dp(16), dp(24), dp(16), 0));
+            v.setPadding(0, dp(24) + line, 0, 0);
+            v.setMinimumHeight(0);
+            v.setOnClickListener(null);
+            v.setOnLongClickListener(null);
+            v.setClickable(false);
+            return v;
+        }
+        hd.title.setVisibility(VISIBLE);
         if (r.section) {
             hd.title.setText(r.title.toUpperCase(Locale.FRANCE));
             hd.title.setTextSize(12);
@@ -1708,7 +1980,7 @@ final class LibraryPanel extends LinearLayout {
         hd.title.setTextSize(16);
         hd.title.setLetterSpacing(0);
         hd.title.setText(r.title);
-        hd.title.setTextColor(r.current ? Style.accent : r.warn ? 0xFFFFB45C : Style.TEXT);
+        hd.title.setTextColor(r.current ? Style.accentInk : r.warn ? 0xFFFFB45C : r.danger ? Style.DANGER : Style.TEXT);
         hd.title.setTypeface(r.action || r.current ? Style.medium() : Style.regular());
         boolean hasSub = r.sub != null && !r.sub.isEmpty();
         hd.sub.setText(hasSub ? r.sub : "");
@@ -1719,7 +1991,7 @@ final class LibraryPanel extends LinearLayout {
         hd.right.setVisibility(r.right == null || r.right.isEmpty() ? GONE : VISIBLE);
         hd.num.setVisibility(r.number != null ? VISIBLE : GONE);
         hd.num.setText(r.number);
-        hd.num.setTextColor(r.current ? Style.accent : Style.TEXT3);
+        hd.num.setTextColor(r.current ? Style.accentInk : Style.TEXT3);
 
         LayoutParams al = (LayoutParams) hd.art.getLayoutParams();
         if (r.number != null) {
@@ -1731,7 +2003,7 @@ final class LibraryPanel extends LinearLayout {
             hd.art.setBackground(Style.round(r.warn ? 0x33FFB45C : Style.SURFACE2, dp(12)));
             if (r.tint != 0) hd.art.setBackground(Style.round(Style.alpha(r.tint, 0x40), dp(12)));
             Drawable ic = getContext().getDrawable(r.icon).mutate();
-            ic.setTint(r.warn ? 0xFFFFB45C : r.tint != 0 ? r.tint : Style.TEXT);
+            ic.setTint(r.warn ? 0xFFFFB45C : r.danger ? Style.DANGER : r.tint != 0 ? r.tint : Style.TEXT);
             hd.art.setTag(null);
             hd.art.setImageDrawable(ic);
             hd.art.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -1818,7 +2090,7 @@ final class LibraryPanel extends LinearLayout {
             TextView tt = (TextView) cell.getChildAt(1);
             tt.setText(r.title);
             tt.setGravity(round ? Gravity.CENTER_HORIZONTAL : Gravity.START);
-            tt.setTextColor(r.current ? Style.accent : Style.TEXT);
+            tt.setTextColor(r.current ? Style.accentInk : Style.TEXT);
             TextView s = (TextView) cell.getChildAt(2);
             s.setText(r.sub == null ? "" : r.sub);
             s.setGravity(round ? Gravity.CENTER_HORIZONTAL : Gravity.START);
@@ -1932,6 +2204,8 @@ final class LibraryPanel extends LinearLayout {
             tl.topMargin = dp(20);
             box.addView(t, tl);
         }
+        boolean artistLine = hd.artist != null;
+        if (artistLine) box.addView(artistLink(hd), new LayoutParams(-2, dp(48)));
         if (hd.sub != null) {
             TextView s = new TextView(getContext());
             s.setText(hd.sub);
@@ -1939,7 +2213,7 @@ final class LibraryPanel extends LinearLayout {
             s.setTextColor(Style.TEXT2);
             s.setGravity(Gravity.CENTER);
             LayoutParams sl = new LayoutParams(-1, -2);
-            sl.topMargin = dp(hd.cover != null ? 6 : 0);
+            sl.topMargin = dp(artistLine ? 2 : hd.cover != null ? 6 : 0);
             box.addView(s, sl);
         }
         LinearLayout btns = new LinearLayout(getContext());
@@ -1958,6 +2232,40 @@ final class LibraryPanel extends LinearLayout {
         btl.topMargin = dp(18);
         box.addView(btns, btl);
         return box;
+    }
+
+    /**
+     * L'artiste sous le titre de l'album : « Nom › », touchable, qui ouvre sa page. Texte simple quand il n'a
+     * pas de page (artistes mêlés, absent de la bibliothèque) ou quand on vient de sa page.
+     */
+    private View artistLink(Header hd) {
+        String name = hd.artist;
+        if (!hd.artistResolved) { hd.artistTarget = artistPage(name); hd.artistResolved = true; }
+        String target = hd.artistTarget;
+        boolean link = target != null && !cameFromArtist(target);
+        LinearLayout row = new LinearLayout(getContext());
+        row.setGravity(Gravity.CENTER);
+        row.setPadding(dp(12), 0, dp(12), 0);
+        TextView t = new TextView(getContext());
+        t.setText(name);
+        t.setTextSize(15);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setTypeface(link ? Style.medium() : Style.regular());
+        t.setTextColor(link ? Style.TEXT : Style.TEXT2);
+        // le nom prend sa largeur, et (lien) se coupe si la place manque : le « › » reste visible
+        row.addView(t, new LayoutParams(-2, -2, link ? 1 : 0));
+        if (!link) return row;
+        TextView chev = new TextView(getContext());
+        chev.setText("\u2009›");   // espace fine, puis le chevron, toujours visible
+        chev.setTextSize(15);
+        chev.setTypeface(Style.medium());
+        chev.setTextColor(Style.TEXT2);
+        row.addView(chev, new LayoutParams(-2, -2));
+        row.setBackground(Style.ripple(null, dp(24)));
+        row.setContentDescription("Aller à l'artiste " + target);
+        row.setOnClickListener(v -> goArtist(target));
+        return row;
     }
 
     /** Trait sous l'onglet actif. */
@@ -2041,7 +2349,7 @@ final class LibraryPanel extends LinearLayout {
             // la barre de progression : on ne redessine que si elle avance d'un pixel
             int len = player.engine.length();
             int px = len > 0 ? (int) (Math.min(1, player.engine.pos / len) * getWidth()) : -1;
-            if (px != lastPx || Style.accent != lastAcc) { lastPx = px; lastAcc = Style.accent; invalidate(); }
+            if (px != lastPx || Style.accentInk != lastAcc) { lastPx = px; lastAcc = Style.accentInk; invalidate(); }
         }
 
         private int lastPx = -2, lastAcc;
@@ -2058,7 +2366,7 @@ final class LibraryPanel extends LinearLayout {
             pr.setStrokeCap(Paint.Cap.ROUND);
             pr.setColor(0x1AFFFFFF);
             c.drawLine(inset, y, getWidth() - inset, y, pr);
-            pr.setColor(Style.accent);
+            pr.setColor(Style.accentInk);
             c.drawLine(inset, y, inset + (getWidth() - 2 * inset) * f, y, pr);
         }
     }
