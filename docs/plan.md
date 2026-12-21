@@ -48,6 +48,13 @@ Issues de l'audit de navigation de toute l'app (2026-12-20, `docs/tests/audit-na
 | 20 | Confirmation avant de se déconnecter de Jellyfin/Plex, bouton éloigné de « Relire »/« Changer » (`LibraryPanel.java:1327`, `:1446`, `:1528`) | designer → développeur | en cours (codé, à tester) | pas de déconnexion par erreur | `docs/design/navigation-actions.md` |
 | 21 | Mineurs N-E9 à N-E18 (hors ligne/source/qualité en bibliothèque, historique et effacement, À propos/confidentialité, suppressions sans annulation, menus, cibles 36-44 dp) | designer → développeur | à faire | points traités ou écartés avec raison | à définir |
 
+Demandes de l'utilisatrice (2026-12-21, suite).
+
+| # | Tâche | Rôle | Statut | Critère de fin | Spec |
+|---|-------|------|--------|----------------|------|
+| 30 | Listes Jellyfin/Plex affichées comme une liste de Spin : pochette, place dans « Vos listes » de l'Accueil, même appui long/⋮, ouverture sans attente visible (lecture seule gardée) | designer → développeur | fait (validé après contre-test, `docs/tests/listes-serveurs.md`) ; réserves : Plex non testé sur vrai serveur, déconnexion/reconnexion et accents non testés, titre des lignes à tuile décalé de 10 px (préexistant) | une liste de serveur ne se distingue d'une liste Spin que par la mention de sa source | `docs/design/listes-serveurs.md` |
+| 31 | Album ouvert depuis la page d'un artiste : afficher tout l'album, pas seulement les morceaux de l'artiste (`LibraryPanel.albumsPage` construit l'album à partir des morceaux de l'artiste) | développeur | fait (validé ; réserve mineure : `wholeAlbum` relit la bibliothèque sur le fil principal) | l'album d'une compilation ouvert depuis un artiste montre tous ses morceaux | — |
+
 ## Décisions
 
 - 2026-12-20 : audit du lecteur fait à la lecture du code uniquement (pas de build ni d'émulateur sur ce poste). 13 vérifications à faire sur téléphone, listées à la fin du rapport.
@@ -60,3 +67,4 @@ Issues de l'audit de navigation de toute l'app (2026-12-20, `docs/tests/audit-na
 - 2026-12-21 : pas de saut automatique quand l'erreur vient de la source (pas de connexion, serveur injoignable, session expirée) : le lecteur s'arrête sur le bandeau. Pistes de la tâche 25 notées par le designer (hors ligne sans permission réseau, pause au lieu de saut, « Jouer les téléchargés »).
 - 2026-12-21 : arrêt demandé par l'utilisatrice une fois ses 4 points vus. Rien n'est commité. Non testés sur appareil : 13, 14, 20, 22, 23 (3e série abandonnée). Spin debug (spin-test-5) installé sur le téléphone par `install -r`, données gardées.
 - Ordre proposé : 1 (bug) et 11 (technique) directement au développeur dès que le build marche ; en parallèle, specs du designer pour 2-3, puis 5-10. Le 4 (TalkBack) passe après les specs qui modifient les contrôles.
+- 2026-12-21 (tâche 30) : choix le plus simple, les listes des serveurs restent en lecture seule (pas d'ajout ni de renommage envoyés au serveur).

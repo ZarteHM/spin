@@ -223,7 +223,7 @@ final class Jellyfin {
         return out;
     }
 
-    /** Listes de lecture du serveur : {id, nom, nombre}. */
+    /** Listes de lecture du serveur : {id, nom, nombre, id de l'image ("" : aucune)}. */
     static List<String[]> playlists(Context c) throws IOException {
         List<String[]> out = new java.util.ArrayList<>();
         try {
@@ -232,7 +232,9 @@ final class Jellyfin {
             if (it != null) for (int i = 0; i < it.length(); i++) {
                 JSONObject o = it.getJSONObject(i);
                 if (!"Audio".equalsIgnoreCase(o.optString("MediaType", "Audio"))) continue;
-                out.add(new String[]{o.getString("Id"), o.optString("Name", "?"), String.valueOf(o.optInt("ChildCount", -1))});
+                JSONObject tags = o.optJSONObject("ImageTags");
+                String img = tags != null && tags.has("Primary") ? o.getString("Id") : "";
+                out.add(new String[]{o.getString("Id"), o.optString("Name", "?"), String.valueOf(o.optInt("ChildCount", -1)), img});
             }
         } catch (JSONException e) { throw new IOException(e.getMessage()); }
         return out;

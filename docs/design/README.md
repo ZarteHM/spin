@@ -19,6 +19,7 @@ Une spec par écran ou fonctionnalité, écrite par le sous-agent designer : `<n
 | `navigation-file.md` | 16 | file ouverte sur le morceau en cours, « À suivre » |
 | `navigation-recherche.md` | 17 | recherche globale, défilement rapide |
 | `navigation-mineurs.md` | 21 | N-E9 à N-E18 tranchés |
+| `listes-serveurs.md` | 30 | listes Jellyfin / Plex présentées comme des listes Spin (lecture seule) |
 
 ## Éléments communs (définis une fois, réutilisés)
 

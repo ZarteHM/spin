@@ -435,11 +435,14 @@ final class Plex {
         return out;
     }
 
-    /** Listes de lecture audio du serveur : {ratingKey, titre, nombre}. */
+    /** Listes de lecture audio du serveur : {ratingKey, titre, nombre, image (composite ou thumb, "" : aucune)}. */
     static List<String[]> playlists(Context c) throws IOException {
         List<String[]> out = new java.util.ArrayList<>();
-        for (JSONObject o : metadata(get(c, "/playlists?playlistType=audio")))
-            out.add(new String[]{o.optString("ratingKey"), o.optString("title", "?"), String.valueOf(o.optInt("leafCount", -1))});
+        for (JSONObject o : metadata(get(c, "/playlists?playlistType=audio"))) {
+            String img = o.optString("composite", "");
+            if (img.isEmpty()) img = o.optString("thumb", "");
+            out.add(new String[]{o.optString("ratingKey"), o.optString("title", "?"), String.valueOf(o.optInt("leafCount", -1)), img});
+        }
         return out;
     }
 

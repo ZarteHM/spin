@@ -71,6 +71,8 @@ final class LibraryPanel extends LinearLayout {
         boolean action, current, round, warn, section;
         /** Action qui détruit (texte et icône en Style.DANGER) ; separator : 24 dp d'espace puis un trait. */
         boolean danger, separator;
+        /** Ligne d'état (avec action) : texte seul en TEXT3, 48 dp, non touchable. */
+        boolean note;
         /** En liste : une tuile d'icône ; en grille : la pochette. */
         boolean iconTile;
         /** Carrousel horizontal (accueil) ; style : 0 pochettes, 1 cartes DJ. */
@@ -78,6 +80,8 @@ final class LibraryPanel extends LinearLayout {
         int carouselStyle;
         int tint;
         Runnable click, longClick;
+        /** Liste de lecture représentée : nombre et pochette relus au Retour (contenu lu entre-temps). */
+        Playlists.Pl pl;
     }
 
     /** En-tête d'une page d'album ou de liste de morceaux. */
@@ -89,7 +93,13 @@ final class LibraryPanel extends LinearLayout {
         String artistTarget;
         boolean artistResolved;
         Runnable play, shuffle;
+        /** Liste de serveur pas encore lue : 0 morceaux affichés, 1 chargement, 2 erreur (raison, Réessayer). */
+        int state;
+        String error;
+        Runnable retry;
     }
+
+    static final int H_LOADING = 1, H_ERROR = 2;
 
     /** Un écran de la pile. */
     static final class Page {
@@ -178,6 +188,8 @@ final class LibraryPanel extends LinearLayout {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getByteCount(); }
     };
     private static final java.util.Set<String> missing = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    /** Pochettes de serveur non lues faute de réseau : réessayées à la prochaine relecture des listes. */
+    private static final java.util.Set<String> failed = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     private final ExecutorService pool = Executors.newFixedThreadPool(3);
 
     LibraryPanel(Context c, Player p, Host host) {
@@ -444,6 +456,7 @@ final class LibraryPanel extends LinearLayout {
             stack.remove(stack.size() - 1);
             Page p = top();
             if (p.reload != null) p.reload.run();
+            if (p.root) syncPlaylistRows(p.rows);
             render();
             list.setSelectionFromTop(p.pos, p.off);
             return true;
@@ -541,8 +554,12 @@ final class LibraryPanel extends LinearLayout {
     private void updateMore() {
         Page p = top();
         boolean own = p.menu != null;
-        boolean hide = own && p.menuNeedsTracks && (p.tracks == null || p.tracks.isEmpty());
+        // liste de serveur en cours de lecture (ou illisible) : ⋮ visible mais inactif
+        boolean busy = p.header != null && p.header.state != 0;
+        boolean hide = own && p.menuNeedsTracks && (p.tracks == null || p.tracks.isEmpty()) && !busy;
         more.setVisibility(hide ? GONE : VISIBLE);
+        more.setEnabled(!busy);
+        more.setAlpha(busy ? 0.4f : 1f);
         more.setContentDescription(own ? p.menuDesc : "Menu de Spin");
     }
 
@@ -565,7 +582,7 @@ final class LibraryPanel extends LinearLayout {
             if (q.isEmpty() || !r.action && (fold(r.title).contains(q) || fold(r.sub).contains(q))) rows.add(r);
         }
         List<Object> out = new ArrayList<>();
-        if (p.header != null && q.isEmpty() && !p.rows.isEmpty()) out.add(p.header);
+        if (p.header != null && q.isEmpty() && (!p.rows.isEmpty() || p.header.state != 0)) out.add(p.header);
         int mode = viewMode(p);
         if (mode != V_LIST) {
             int cols = mode == V_LARGE ? 2 : 3;
@@ -861,8 +878,10 @@ final class LibraryPanel extends LinearLayout {
             p.rows.add(carousel(nw, 0));
         }
 
-        // listes
-        List<Playlists.Pl> pls = Playlists.local(c);
+        // listes : Titres aimés, listes de Spin, puis celles des serveurs déjà lues (relues en fond si besoin)
+        refreshServerPlaylists();
+        List<Playlists.Pl> pls = new ArrayList<>(Playlists.local(c));
+        pls.addAll(Playlists.remote());
         List<Track> likedT = Likes.all(c);
         if (!pls.isEmpty() || !likedT.isEmpty()) {
             List<Row> lr = new ArrayList<>();
@@ -875,7 +894,7 @@ final class LibraryPanel extends LinearLayout {
                 lk.click = () -> push(likedPage());
                 lr.add(lk);
             }
-            for (Playlists.Pl pl : pls) lr.add(playlistRow(pl));
+            for (Playlists.Pl pl : pls) { if (lr.size() >= 14) break; lr.add(playlistRow(pl)); }
             p.rows.add(section("Vos listes"));
             p.rows.add(carousel(lr, 0));
         }
@@ -891,19 +910,57 @@ final class LibraryPanel extends LinearLayout {
     }
 
     // ---------- listes de lecture ----------
-    private static boolean remoteAsked;
+    /** Relit en fond les listes des serveurs si elles datent (5 min) ; l'écran se complète à leur retour. */
+    private void refreshServerPlaylists() {
+        Context c = getContext();
+        if ((Jellyfin.connected(c) || Plex.connected(c)) && Playlists.stale())
+            Playlists.refreshRemote(c, this::playlistsChanged);
+    }
+
+    /** Les listes des serveurs viennent d'être lues : Listes et Accueil se mettent à jour sur place. */
+    private void playlistsChanged() {
+        failed.clear();
+        if (!stack.isEmpty() && atRoot() && (tab == T_PLAYLISTS || tab == T_HOME)) refresh();
+    }
+
+    /** « 24 morceaux · Plex » ; « 12 morceaux » pour une liste de Spin ; « Plex » seul si le nombre est inconnu. */
+    private static String playlistInfo(Playlists.Pl pl) {
+        List<Track> t = Playlists.cached(pl);
+        int n = t != null ? t.size() : pl.count;
+        String src = pl.kind == Playlists.JELLYFIN ? "Jellyfin" : pl.kind == Playlists.PLEX ? "Plex" : null;
+        String cnt = n >= 0 ? Library.count(n) : null;
+        if (src == null) return cnt != null ? cnt : "";
+        return cnt != null ? cnt + " · " + src : src;
+    }
+
+    /** Pochette d'une liste : image du serveur, sinon celle du 1er morceau (contenu déjà lu), sinon null (tuile). */
+    private static String playlistCover(Playlists.Pl pl) {
+        if (pl.art != null && !missing.contains(pl.art) && !failed.contains(pl.art)) return pl.art;
+        List<Track> t = Playlists.cached(pl);
+        return t != null && !t.isEmpty() ? coverKey(t.get(0)) : null;
+    }
+
+    /** Lignes et cartes de listes : nombre et pochette à jour (liste ouverte et lue entre-temps). */
+    private static void syncPlaylistRows(List<Row> rows) {
+        for (Row r : rows) {
+            if (r.carousel != null) syncPlaylistRows(r.carousel);
+            if (r.pl == null) continue;
+            r.sub = playlistInfo(r.pl);
+            r.cover = playlistCover(r.pl);
+            r.iconTile = r.cover == null;
+        }
+    }
 
     private Row playlistRow(Playlists.Pl pl) {
         Row r = new Row();
         r.title = pl.name;
-        int n = pl.editable() ? pl.tracks.size() : pl.count;
-        String src = pl.kind == Playlists.JELLYFIN ? "Jellyfin" : pl.kind == Playlists.PLEX ? "Plex" : null;
-        r.sub = (n >= 0 ? Library.count(n) : "") + (src != null ? (n >= 0 ? " · " : "") + src : "");
+        r.sub = playlistInfo(pl);
         r.icon = R.drawable.ic_playlist;
-        if (pl.editable() && !pl.tracks.isEmpty()) r.cover = coverKey(pl.tracks.get(0));
+        r.cover = playlistCover(pl);
         r.iconTile = r.cover == null;
+        r.pl = pl;
         r.click = () -> openPlaylist(pl);
-        if (pl.editable()) r.longClick = () -> playlistMenu(pl, false);
+        r.longClick = pl.editable() ? () -> playlistMenu(pl, false) : () -> serverPlaylistMenu(pl, false);
         return r;
     }
 
@@ -932,36 +989,32 @@ final class LibraryPanel extends LinearLayout {
             dl.iconTile = true;
             p.rows.add(dl);
         }
-        List<Playlists.Pl> loc = Playlists.local(c);
-        if (!loc.isEmpty()) {
-            p.rows.add(section("Sur le téléphone"));
-            for (Playlists.Pl pl : loc) p.rows.add(playlistRow(pl));
-        }
-        boolean servers = Jellyfin.connected(c) || Plex.connected(c);
-        if (servers && !remoteAsked) {
-            remoteAsked = true;
-            Playlists.refreshRemote(c, () -> { if (tab == T_PLAYLISTS && atRoot()) refresh(); });
-        }
+        // une seule section : les listes de Spin dans leur ordre, puis celles des serveurs par nom
+        refreshServerPlaylists();
         List<Playlists.Pl> rem = Playlists.remote();
-        for (int kind : new int[]{Playlists.JELLYFIN, Playlists.PLEX}) {
-            List<Row> rows = new ArrayList<>();
-            for (Playlists.Pl pl : rem) if (pl.kind == kind) rows.add(playlistRow(pl));
-            if (rows.isEmpty()) continue;
-            p.rows.add(section(kind == Playlists.JELLYFIN ? "Jellyfin" : "Plex"));
+        List<Row> rows = new ArrayList<>();
+        for (Playlists.Pl pl : Playlists.local(c)) rows.add(playlistRow(pl));
+        for (Playlists.Pl pl : rem) rows.add(playlistRow(pl));
+        boolean jf = Jellyfin.connected(c), px = Plex.connected(c);
+        if ((jf || px) && Playlists.loadingRemote && rem.isEmpty()) {
+            // première lecture seulement : une relecture ne montre rien, les lignes se mettent à jour
+            Row r = action(0, "Lecture des listes de " + (jf && px ? "Jellyfin et Plex" : jf ? "Jellyfin" : "Plex") + "…", null, null);
+            r.note = true;
+            rows.add(r);
+        } else for (int kind : new int[]{Playlists.JELLYFIN, Playlists.PLEX}) {
+            if (!(kind == Playlists.JELLYFIN ? jf : px) || Playlists.remoteError(kind) == null) continue;
+            boolean shown = false;
+            for (Playlists.Pl pl : rem) if (pl.kind == kind) { shown = true; break; }
+            if (shown) continue;   // listes déjà visibles : l'erreur se verra à l'ouverture
+            Row r = action(R.drawable.ic_warning, "Listes de " + (kind == Playlists.JELLYFIN ? "Jellyfin" : "Plex") + " indisponibles",
+                    Playlists.remoteError(kind), () -> { Playlists.refreshRemote(c, this::playlistsChanged); refresh(); });
+            r.warn = true;
+            rows.add(r);
+        }
+        if (!rows.isEmpty()) {
+            p.rows.add(section("Vos listes"));
             p.rows.addAll(rows);
         }
-        if (servers && Playlists.loadingRemote) p.rows.add(action(R.drawable.ic_refresh, "Lecture des listes des serveurs…", null, null));
-        if (servers && Playlists.remoteError != null) {
-            Row r = action(R.drawable.ic_warning, "Listes des serveurs indisponibles", Playlists.remoteError, () ->
-                    Playlists.refreshRemote(c, this::refresh));
-            r.warn = true;
-            p.rows.add(r);
-        }
-        if (servers && !Playlists.loadingRemote)
-            p.rows.add(action(R.drawable.ic_refresh, "Relire les listes des serveurs", null, () -> {
-                Playlists.refreshRemote(c, this::refresh);
-                refresh();
-            }));
         return p;
     }
 
@@ -1016,19 +1069,125 @@ final class LibraryPanel extends LinearLayout {
 
     private void openPlaylist(Playlists.Pl pl) {
         if (pl.editable()) { push(playlistPage(pl, pl.tracks)); return; }
-        host.toast("Ouverture de « " + pl.name + " »…");
+        // liste de serveur : la page s'ouvre tout de suite (contenu gardé, ou « Chargement… »), relue en fond
+        Page p = serverPlaylistPage(pl);
+        push(p);
+        loadServerPlaylist(pl, p);
+    }
+
+    /** Page d'une liste Jellyfin ou Plex : comme une liste de Spin, sans « Modifier la liste » ni « Retirer ». */
+    private Page serverPlaylistPage(Playlists.Pl pl) {
+        Page p = new Page();
+        p.title = pl.name;
+        p.empty = "Liste vide.";
+        p.emptyIcon = R.drawable.ic_playlist;
+        p.key = "pl:" + pl.kind + ":" + pl.id;
+        p.reload = () -> fillServerPlaylist(p, pl);
+        p.reload.run();
+        p.menu = () -> serverPlaylistMenu(pl, true);
+        p.menuDesc = "Actions de la liste";
+        p.menuNeedsTracks = true;   // liste vide : rien à proposer
+        return p;
+    }
+
+    private void fillServerPlaylist(Page p, Playlists.Pl pl) {
+        List<Track> t = Playlists.cached(pl);
+        // pas encore lue : l'état (chargement ou erreur) survit au remplissage
+        int state = p.header != null ? p.header.state : H_LOADING;
+        String err = p.header != null ? p.header.error : null;
+        fillTracks(p, t != null ? new ArrayList<>(t) : new ArrayList<>(), true);
+        Header hd = p.header;
+        hd.title = pl.name;
+        hd.cover = playlistCover(pl);
+        hd.sub = playlistInfo(pl);
+        if (t != null) { addDownloadRow(p, p.tracks); return; }
+        hd.state = state;
+        hd.error = err;
+        hd.retry = () -> {
+            p.header.state = H_LOADING;
+            p.header.error = null;
+            if (!stack.isEmpty() && top() == p) { filter(); updateMore(); }
+            loadServerPlaylist(pl, p);
+        };
+    }
+
+    /** Lit (ou relit) en fond le contenu d'une liste de serveur, puis met sa page à jour sans bouger le défilement. */
+    private void loadServerPlaylist(Playlists.Pl pl, Page p) {
         Context c = getContext();
+        List<Track> before = Playlists.cached(pl);
+        long t0 = android.os.SystemClock.uptimeMillis();
         new Thread(() -> {
             List<Track> t = null;
-            String err = null;
-            try { t = Playlists.items(c, pl); } catch (Exception e) { err = e.getMessage(); }
+            try { t = Playlists.items(c, pl); } catch (Exception ignored) {}
             final List<Track> ft = t;
-            final String fe = err;
+            // échec rapide (hors ligne) : « Chargement… » reste au moins 400 ms, pour que Réessayer se voie
+            long wait = ft == null && before == null ? Math.max(0, 400 - (android.os.SystemClock.uptimeMillis() - t0)) : 0;
+            h.postDelayed(() -> {
+                if (!stack.contains(p)) return;
+                if (ft == null) {
+                    if (before != null) return;   // contenu déjà affiché : on le garde
+                    p.header.state = H_ERROR;
+                    p.header.error = "Serveur injoignable";
+                } else if (before != null && sameTracks(before, ft)) return;   // rien n'a changé : pas de clignotement
+                p.reload.run();
+                if (top() != p) return;
+                int first = list.getFirstVisiblePosition();
+                View v0 = list.getChildAt(0);
+                int topY = v0 == null ? 0 : v0.getTop();
+                filter();
+                updateMore();
+                list.setSelectionFromTop(first, topY);
+            }, wait);
+        }, "spin-pl").start();
+    }
+
+    private static boolean sameTracks(List<Track> a, List<Track> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) if (!a.get(i).key().equals(b.get(i).key())) return false;
+        return true;
+    }
+
+    /** Fait l'action avec le contenu de la liste, lu d'abord s'il ne l'est pas encore (menu ouvert sans attendre). */
+    private void withPlaylist(Playlists.Pl pl, java.util.function.Consumer<List<Track>> then) {
+        List<Track> t = Playlists.cached(pl);
+        if (t != null) { if (t.isEmpty()) host.toast("Liste vide."); else then.accept(new ArrayList<>(t)); return; }
+        Context c = getContext();
+        new Thread(() -> {
+            List<Track> r = null;
+            try { r = Playlists.items(c, pl); } catch (Exception ignored) {}
+            final List<Track> fr = r;
             h.post(() -> {
-                if (ft == null) host.toast("Liste illisible : " + fe);
-                else push(playlistPage(pl, ft));
+                if (fr == null) host.toast("Liste illisible. Réessayez.");
+                else if (fr.isEmpty()) host.toast("Liste vide.");
+                else then.accept(new ArrayList<>(fr));
             });
         }, "spin-pl").start();
+    }
+
+    /**
+     * Menu d'une liste de serveur, en lecture seule : ni Renommer ni Supprimer. fromPage : ouvert par le ⋮ de
+     * sa page (Lire et Aléatoire y sont déjà). « Ajouter à une liste… » la copie dans une liste de Spin.
+     */
+    private void serverPlaylistMenu(Playlists.Pl pl, boolean fromPage) {
+        Context c = getContext();
+        Sheet sh = new Sheet(c).title(pl.name, playlistInfo(pl)).art(cachedArt(playlistCover(pl)));
+        List<Track> t = Playlists.cached(pl);
+        if (t != null) {
+            List<Track> tracks = new ArrayList<>(t);
+            playItems(sh, tracks, fromPage);
+            if (!tracks.isEmpty()) sh.add(R.drawable.ic_playlist, "Ajouter à une liste…", () -> addToPlaylist(tracks));
+            downloadItem(sh, tracks);
+        } else {
+            if (!fromPage) {
+                sh.add(R.drawable.ic_play, "Lire", () -> withPlaylist(pl, x -> { player.playList(x, 0, false); host.close(); }));
+                sh.add(R.drawable.ic_shuffle, "Lire en aléatoire", () -> withPlaylist(pl, x -> { player.playList(x, -1, true); host.close(); }));
+            }
+            sh.add(R.drawable.ic_play_next, "Lire ensuite", () -> withPlaylist(pl, this::playNextAll));
+            sh.add(R.drawable.ic_queue_add, "Ajouter à la file", () -> withPlaylist(pl, this::enqueueAll));
+            sh.add(R.drawable.ic_playlist, "Ajouter à une liste…", () -> withPlaylist(pl, this::addToPlaylist));
+            // « Télécharger » attend que le contenu soit connu (page ouverte une fois) : pas de promesse sans réseau
+        }
+        sh.show();
     }
 
     /** Ligne Télécharger / téléchargée en haut d'une liste. */
@@ -1047,40 +1206,35 @@ final class LibraryPanel extends LinearLayout {
                 .setNegativeButton("Annuler", null).show()));
     }
 
+    /** Page d'une liste de Spin (modifiable). */
     private Page playlistPage(Playlists.Pl pl, List<Track> tracks) {
         Page p = trackPage(pl.name, new ArrayList<>(tracks), true,
-                pl.editable() ? "Liste vide.\nAjoutez des morceaux depuis leur menu ⋮ (« Ajouter à une liste… »)." : "Liste vide.");
+                "Liste vide.\nAjoutez des morceaux depuis leur menu ⋮ (« Ajouter à une liste… »).");
         p.emptyIcon = R.drawable.ic_playlist;
         if (!tracks.isEmpty()) p.header.cover = coverKey(tracks.get(0));
         p.header.title = pl.name;
-        if (pl.editable()) {
-            Runnable fill = () -> {
-                List<Track> cur = new ArrayList<>(pl.tracks);
-                fillTracks(p, cur, true);
-                p.header.title = pl.name;
-                p.title = pl.name;
-                if (!cur.isEmpty()) p.header.cover = coverKey(cur.get(0));
-                for (int i = 0; i < p.rows.size(); i++) {
-                    final int idx = i;
-                    Track t = cur.get(i);
-                    p.rows.get(i).longClick = () -> trackMenu(t, () -> {
-                        if (idx < pl.tracks.size()) pl.tracks.remove(idx);
-                        Playlists.save(getContext());
-                        p.reload.run();
-                        render();
-                    });
-                }
-                p.rows.add(0, action(R.drawable.ic_edit, "Modifier la liste", "Renommer ou supprimer", () -> playlistMenu(pl, true)));
-                addDownloadRow(p, cur);
-            };
-            p.reload = fill;
-            fill.run();
-            p.menu = () -> playlistMenu(pl, true);
-        } else {
-            addDownloadRow(p, tracks);
-            p.menu = () -> listMenu(pl.name, p.tracks);
-            p.menuNeedsTracks = true;   // liste de serveur vide : rien à proposer
-        }
+        Runnable fill = () -> {
+            List<Track> cur = new ArrayList<>(pl.tracks);
+            fillTracks(p, cur, true);
+            p.header.title = pl.name;
+            p.title = pl.name;
+            if (!cur.isEmpty()) p.header.cover = coverKey(cur.get(0));
+            for (int i = 0; i < p.rows.size(); i++) {
+                final int idx = i;
+                Track t = cur.get(i);
+                p.rows.get(i).longClick = () -> trackMenu(t, () -> {
+                    if (idx < pl.tracks.size()) pl.tracks.remove(idx);
+                    Playlists.save(getContext());
+                    p.reload.run();
+                    render();
+                });
+            }
+            p.rows.add(0, action(R.drawable.ic_edit, "Modifier la liste", "Renommer ou supprimer", () -> playlistMenu(pl, true)));
+            addDownloadRow(p, cur);
+        };
+        p.reload = fill;
+        fill.run();
+        p.menu = () -> playlistMenu(pl, true);
         p.menuDesc = "Actions de la liste";
         return p;
     }
@@ -1119,6 +1273,12 @@ final class LibraryPanel extends LinearLayout {
 
     /** Grille d'albums ; avec un en-tête Lire / Aléatoire quand tracks n'est pas nul. */
     private Page albumsPage(String title, List<Library.Group> groups, List<Track> tracks) {
+        return albumsPage(title, groups, tracks, false);
+    }
+
+    /** whole : les groupes ne gardent qu'une partie de l'album (page d'artiste ou de genre) ;
+     *  on ouvre alors l'album entier de la bibliothèque. */
+    private Page albumsPage(String title, List<Library.Group> groups, List<Track> tracks, boolean whole) {
         Page p = new Page();
         p.title = title;
         p.grid = true;
@@ -1137,8 +1297,8 @@ final class LibraryPanel extends LinearLayout {
             r.title = g.name;
             r.sub = g.artist != null ? g.artist : "";
             r.cover = coverKey(g.tracks.get(0));
-            r.click = () -> push(albumPage(g));
-            r.longClick = () -> albumMenu(g, false);
+            r.click = () -> push(albumPage(whole ? wholeAlbum(g) : g));
+            r.longClick = () -> albumMenu(whole ? wholeAlbum(g) : g, false);
             p.rows.add(r);
         }
         return p;
@@ -1176,11 +1336,17 @@ final class LibraryPanel extends LinearLayout {
         List<Track> sorted = new ArrayList<>();
         List<Library.Group> albums = Library.albums(g.tracks);
         for (Library.Group a : albums) sorted.addAll(a.tracks);
-        Page p = albumsPage(g.name, albums, sorted);
+        Page p = albumsPage(g.name, albums, sorted, true);
         p.key = (artist ? "artist:" : "genre:") + g.name;
         p.menu = () -> artistOrGenreMenu(g, artist, true);
         p.menuDesc = artist ? "Actions de l'artiste" : "Actions du genre";
         return p;
+    }
+
+    /** L'album entier de la bibliothèque pour un groupe partiel (même clé), sinon le groupe lui-même. */
+    private Library.Group wholeAlbum(Library.Group part) {
+        for (Library.Group g : Library.albums(getContext())) if (g.key != null && g.key.equals(part.key)) return g;
+        return part;
     }
 
     /** Nom de la page d'artiste de la bibliothèque pour ce nom (« A, B » : la page de A), ou null. */
@@ -1302,14 +1468,18 @@ final class LibraryPanel extends LinearLayout {
             sh.add(R.drawable.ic_play, "Lire", () -> { player.playList(tracks, 0, false); host.close(); });
             sh.add(R.drawable.ic_shuffle, "Lire en aléatoire", () -> { player.playList(tracks, -1, true); host.close(); });
         }
-        sh.add(R.drawable.ic_play_next, "Lire ensuite", () -> {
-            player.playNext(new ArrayList<>(tracks));
-            host.toast(tracks.size() > 1 ? tracks.size() + " morceaux lus juste après le morceau en cours" : "Lu juste après le morceau en cours");
-        });
-        sh.add(R.drawable.ic_queue_add, "Ajouter à la file", () -> {
-            for (Track t : tracks) player.enqueue(t);
-            host.toast(tracks.size() > 1 ? tracks.size() + " morceaux ajoutés à la file" : "Ajouté à la file");
-        });
+        sh.add(R.drawable.ic_play_next, "Lire ensuite", () -> playNextAll(tracks));
+        sh.add(R.drawable.ic_queue_add, "Ajouter à la file", () -> enqueueAll(tracks));
+    }
+
+    private void playNextAll(List<Track> tracks) {
+        player.playNext(new ArrayList<>(tracks));
+        host.toast(tracks.size() > 1 ? tracks.size() + " morceaux lus juste après le morceau en cours" : "Lu juste après le morceau en cours");
+    }
+
+    private void enqueueAll(List<Track> tracks) {
+        for (Track t : tracks) player.enqueue(t);
+        host.toast(tracks.size() > 1 ? tracks.size() + " morceaux ajoutés à la file" : "Ajouté à la file");
     }
 
     /** Menu d'une page de morceaux sans autre action (Titres aimés, liste d'un serveur). */
@@ -1418,7 +1588,7 @@ final class LibraryPanel extends LinearLayout {
                 () -> push(Plex.connected(c) ? plexHome() : Plex.signedIn(c) ? plexServers() : plexLogin())));
         if (Jellyfin.connected(c) || Plex.connected(c))
             p.rows.add(action(R.drawable.ic_refresh, "Relire les serveurs", "Spin le fait seul toutes les 30 minutes",
-                    () -> { Servers.refresh(c, true, this::indexChanged); host.toast("Lecture des serveurs…"); }));
+                    () -> { Servers.refresh(c, true, this::indexChanged); Playlists.refreshRemote(c, this::playlistsChanged); host.toast("Lecture des serveurs…"); }));
         return p;
     }
 
@@ -1440,6 +1610,7 @@ final class LibraryPanel extends LinearLayout {
     /** Après connexion ou déconnexion d'un serveur. */
     private void serverChanged() {
         Servers.refresh(getContext(), true, this::indexChanged);
+        Playlists.refreshRemote(getContext(), this::playlistsChanged);
         if (tab == T_SOURCES) showTab(T_SOURCES);
     }
 
@@ -1586,7 +1757,7 @@ final class LibraryPanel extends LinearLayout {
         p.rows.add(action(R.drawable.ic_server, Jellyfin.serverName(c), Jellyfin.userName(c) + " · " + Jellyfin.server(c), null));
         p.rows.add(action(R.drawable.ic_library, "Bibliothèque", Servers.status(c, false), null));
         p.rows.add(action(R.drawable.ic_refresh, "Relire le serveur", null,
-                () -> { Servers.refresh(c, true, this::indexChanged); host.toast("Lecture du serveur…"); back(); }));
+                () -> { Servers.refresh(c, true, this::indexChanged); Playlists.refreshRemote(c, this::playlistsChanged); host.toast("Lecture du serveur…"); back(); }));
         addLogout(p, "Se déconnecter…", null, false);
         return p;
     }
@@ -1777,7 +1948,7 @@ final class LibraryPanel extends LinearLayout {
         p.rows.add(action(R.drawable.ic_server, Plex.serverName(c), Plex.server(c), null));
         p.rows.add(action(R.drawable.ic_library, "Bibliothèque", Servers.status(c, true), null));
         p.rows.add(action(R.drawable.ic_refresh, "Relire le serveur", null,
-                () -> { Servers.refresh(c, true, this::indexChanged); host.toast("Lecture du serveur…"); back(); }));
+                () -> { Servers.refresh(c, true, this::indexChanged); Playlists.refreshRemote(c, this::playlistsChanged); host.toast("Lecture du serveur…"); back(); }));
         p.rows.add(action(R.drawable.ic_server, "Changer de serveur", null, () -> {
             Plex.sp(c).edit().remove("pxUrl").apply();
             stack.remove(stack.size() - 1);
@@ -1794,10 +1965,11 @@ final class LibraryPanel extends LinearLayout {
         iv.setTag(ck);
         if (b != null) { iv.setImageBitmap(b); return; }
         iv.setImageDrawable(null);
-        if (missing.contains(key)) return;
+        if (missing.contains(key) || failed.contains(key)) return;
         pool.execute(() -> {
             if (!ck.equals(iv.getTag())) return;
             Bitmap bm = null;
+            boolean offline = false;
             try {
                 byte[] data;
                 // pochette enregistrée avec les téléchargements : sans réseau, même serveur déconnecté
@@ -1821,10 +1993,13 @@ final class LibraryPanel extends LinearLayout {
                     o.inSampleSize = s;
                     bm = BitmapFactory.decodeByteArray(data, 0, data.length, o);
                 }
+            } catch (java.io.IOException e) {
+                // réponse du serveur (« 404 »…) : vraiment absente ; sinon réseau coupé, on réessaiera
+                offline = e.getMessage() == null || !e.getMessage().matches("\\d{3}");
             } catch (Exception ignored) {}
             final Bitmap fb = bm;
             if (fb == null) {
-                missing.add(key);
+                (offline ? failed : missing).add(key);
                 h.post(() -> { if (ck.equals(iv.getTag())) placeholder(iv, icon); });
                 return;
             }
@@ -1870,7 +2045,7 @@ final class LibraryPanel extends LinearLayout {
         if (key == null) { placeholder(iv, icon); return; }
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         iv.setPadding(0, 0, 0, 0);
-        if (missing.contains(key)) { placeholder(iv, icon); return; }
+        if (missing.contains(key) || failed.contains(key)) { placeholder(iv, icon); return; }
         loadCover(key, iv, size, icon);
     }
 
@@ -1961,6 +2136,22 @@ final class LibraryPanel extends LinearLayout {
             return v;
         }
         hd.title.setVisibility(VISIBLE);
+        if (r.note) {
+            // ligne d'état : texte seul, discret, non touchable
+            hd.title.setText(r.title);
+            hd.title.setTextSize(14);
+            hd.title.setLetterSpacing(0);
+            hd.title.setTypeface(Style.regular());
+            hd.title.setTextColor(Style.TEXT3);
+            for (View x : new View[]{hd.num, hd.art, hd.sub, hd.right, hd.more}) x.setVisibility(GONE);
+            v.setBackground(null);
+            v.setPadding(dp(20), 0, dp(16), 0);
+            v.setMinimumHeight(dp(48));
+            v.setOnClickListener(null);
+            v.setOnLongClickListener(null);
+            v.setClickable(false);
+            return v;
+        }
         if (r.section) {
             hd.title.setText(r.title.toUpperCase(Locale.FRANCE));
             hd.title.setTextSize(12);
@@ -2231,6 +2422,43 @@ final class LibraryPanel extends LinearLayout {
         LayoutParams btl = new LayoutParams(-1, -2);
         btl.topMargin = dp(18);
         box.addView(btns, btl);
+        if (hd.state != 0) {
+            // liste de serveur pas encore lue : boutons inactifs, puis l'état à la place des morceaux
+            for (View x : new View[]{play, shuf}) { x.setEnabled(false); x.setAlpha(0.4f); }
+            boolean err = hd.state == H_ERROR;
+            ImageView ic = new ImageView(getContext());
+            Drawable dr = getContext().getDrawable(err ? R.drawable.ic_warning : R.drawable.ic_playlist).mutate();
+            dr.setTint(Style.TEXT3);
+            ic.setImageDrawable(dr);
+            LayoutParams icl = new LayoutParams(dp(48), dp(48));
+            icl.topMargin = dp(40);
+            box.addView(ic, icl);
+            TextView t = new TextView(getContext());
+            t.setText(err ? "Liste illisible." : "Chargement…");
+            t.setTextSize(err ? 16 : 14);
+            t.setTextColor(err ? Style.TEXT : Style.TEXT2);
+            t.setGravity(Gravity.CENTER);
+            LayoutParams tl = new LayoutParams(-1, -2);
+            tl.topMargin = dp(12);
+            box.addView(t, tl);
+            if (err) {
+                if (hd.error != null) {
+                    TextView why = new TextView(getContext());
+                    why.setText(hd.error);
+                    why.setTextSize(14);
+                    why.setTextColor(Style.TEXT2);
+                    why.setGravity(Gravity.CENTER);
+                    LayoutParams wl = new LayoutParams(-1, -2);
+                    wl.topMargin = dp(4);
+                    box.addView(why, wl);
+                }
+                TextView retry = pill(getContext(), "Réessayer", false, R.drawable.ic_refresh);
+                retry.setOnClickListener(x -> { if (hd.retry != null) hd.retry.run(); });
+                LayoutParams rl = new LayoutParams(-2, dp(48));
+                rl.topMargin = dp(16);
+                box.addView(retry, rl);
+            }
+        }
         return box;
     }
 

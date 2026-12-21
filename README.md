@@ -105,7 +105,10 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
   liste, lancer un DJ à partir de lui, aller à l'album ou à l'artiste.
 - **Listes de lecture** : créez les vôtres (elles peuvent mêler fichiers du téléphone, Jellyfin et Plex),
   enregistrez la file d'attente comme liste, renommez, supprimez, retirez des morceaux. Les listes de vos
-  serveurs Jellyfin et Plex s'affichent aussi (en lecture seule).
+  serveurs Jellyfin et Plex se rangent avec les vôtres dans « Vos listes » (onglet Listes et Accueil), avec
+  leur pochette, et s'ouvrent et se lisent de la même façon ; seule la mention « · Jellyfin » ou « · Plex »
+  les distingue. Elles restent en lecture seule : pour en modifier une, copiez-la dans une liste de Spin
+  (« Ajouter à une liste… »).
 
 - **Hors ligne** : les morceaux Jellyfin et Plex d'une liste, d'un album ou un seul morceau se téléchargent
   (fichier d'origine, sans conversion, avec la pochette) et se lisent ensuite sans réseau. Ils sont marqués ↓ et

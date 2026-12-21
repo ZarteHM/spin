@@ -24,6 +24,8 @@ final class Playlists {
         int kind;
         String id, name;
         int count = -1;
+        /** Image de la liste fournie par le serveur, en clé de pochette (« jf:… », « px:… ») ; null : aucune. */
+        String art;
         final List<Track> tracks = new ArrayList<>();
         boolean editable() { return kind == LOCAL; }
     }
@@ -32,7 +34,12 @@ final class Playlists {
     /** Listes des serveurs, gardées en mémoire après la première lecture. */
     private static volatile List<Pl> remote = new ArrayList<>();
     static volatile boolean loadingRemote;
-    static volatile String remoteError;
+    /** Dernière erreur de lecture des listes, par serveur (indice JELLYFIN ou PLEX) ; null : lues. */
+    private static final String[] remoteError = new String[3];
+    /** Heure de la dernière lecture des listes des serveurs (0 : jamais). */
+    private static volatile long remoteAt;
+    /** Contenu des listes des serveurs déjà ouvertes, gardé pour la session (clé : serveur + identifiant). */
+    private static final java.util.Map<String, List<Track>> cache = new java.util.HashMap<>();
 
     private static File file(Context c) { return new File(c.getFilesDir(), "playlists.json"); }
 
@@ -92,36 +99,51 @@ final class Playlists {
 
     static List<Pl> remote() { return remote; }
 
-    /** Après la déconnexion d'un serveur : ses listes ne sont plus montrées. */
+    static String remoteError(int kind) { return remoteError[kind]; }
+
+    /** Vrai si les listes des serveurs n'ont jamais été lues, ou plus depuis 5 minutes. */
+    static boolean stale() { return remoteAt == 0 || System.currentTimeMillis() - remoteAt > 5 * 60_000L; }
+
+    /** Après la déconnexion d'un serveur : ses listes (et leur contenu gardé) ne sont plus montrées. */
     static void forget(int kind) {
         List<Pl> l = new ArrayList<>();
         for (Pl p : remote) if (p.kind != kind) l.add(p);
         remote = l;
+        remoteError[kind] = null;
+        synchronized (cache) { cache.keySet().removeIf(k -> k.startsWith(kind + ":")); }
     }
 
-    /** Relit les listes des serveurs connectés, en arrière-plan. */
+    /** Relit les listes des serveurs connectés, en arrière-plan ; celles d'un serveur injoignable restent. */
     static void refreshRemote(Context c, Runnable done) {
         if (loadingRemote) return;
         loadingRemote = true;
         Context app = c.getApplicationContext();
+        List<Pl> before = remote;
         new Thread(() -> {
             List<Pl> out = new ArrayList<>();
-            StringBuilder err = new StringBuilder();
-            if (Jellyfin.connected(app)) {
+            for (int kind : new int[]{JELLYFIN, PLEX}) {
+                boolean on = kind == JELLYFIN ? Jellyfin.connected(app) : Plex.connected(app);
+                if (!on) { remoteError[kind] = null; continue; }
                 try {
-                    for (String[] r : Jellyfin.playlists(app)) out.add(make(JELLYFIN, r));
-                } catch (Exception e) { err.append("Jellyfin : ").append(e.getMessage()); }
+                    for (String[] r : kind == JELLYFIN ? Jellyfin.playlists(app) : Plex.playlists(app)) out.add(make(kind, r));
+                    remoteError[kind] = null;
+                } catch (Exception e) {
+                    remoteError[kind] = "Serveur injoignable";
+                    for (Pl p : before) if (p.kind == kind) out.add(p);
+                }
             }
-            if (Plex.connected(app)) {
-                try {
-                    for (String[] r : Plex.playlists(app)) out.add(make(PLEX, r));
-                } catch (Exception e) { if (err.length() > 0) err.append(" · "); err.append("Plex : ").append(e.getMessage()); }
-            }
+            // par nom, sans tenir compte de la casse ni des accents
+            java.util.Collections.sort(out, (a, b) -> fold(a.name).compareTo(fold(b.name)));
             remote = out;
-            remoteError = err.length() > 0 ? err.toString() : null;
+            remoteAt = System.currentTimeMillis();
             loadingRemote = false;
             if (done != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(done);
         }, "spin-playlists").start();
+    }
+
+    private static String fold(String s) {
+        if (s == null) return "";
+        return java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(java.util.Locale.ROOT);
     }
 
     private static Pl make(int kind, String[] r) {
@@ -130,13 +152,21 @@ final class Playlists {
         p.id = r[0];
         p.name = r[1];
         try { p.count = Integer.parseInt(r[2]); } catch (Exception ignored) {}
+        if (r.length > 3 && r[3] != null && !r[3].isEmpty()) p.art = (kind == JELLYFIN ? "jf:" : "px:") + r[3];
         return p;
     }
 
     /** Morceaux d'une liste de serveur (réseau : à appeler hors du fil principal). */
     static List<Track> items(Context c, Pl p) throws Exception {
-        if (p.kind == JELLYFIN) return Jellyfin.playlistItems(c, p.id);
-        if (p.kind == PLEX) return Plex.playlistItems(c, p.id);
-        return new ArrayList<>(p.tracks);
+        if (p.editable()) return new ArrayList<>(p.tracks);
+        List<Track> t = p.kind == JELLYFIN ? Jellyfin.playlistItems(c, p.id) : Plex.playlistItems(c, p.id);
+        synchronized (cache) { cache.put(p.kind + ":" + p.id, t); }
+        return t;
+    }
+
+    /** Contenu déjà lu d'une liste de serveur (mémoire seulement) ; null : pas encore lu. */
+    static List<Track> cached(Pl p) {
+        if (p.editable()) return p.tracks;
+        synchronized (cache) { return cache.get(p.kind + ":" + p.id); }
     }
 }
