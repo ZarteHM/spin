@@ -97,6 +97,7 @@ final class Jellyfin {
             } catch (Exception ignored) {}
             sp(c).edit().putString("jfUrl", base).putString("jfToken", token).putString("jfUid", uid)
                     .putString("jfUser", user).putString("jfName", name).apply();
+            Library.changed();
         } catch (JSONException e) {
             throw new IOException("réponse du serveur illisible");
         }
@@ -104,6 +105,7 @@ final class Jellyfin {
 
     static void logout(Context c) {
         sp(c).edit().remove("jfToken").remove("jfUid").apply();
+        Library.changed();
     }
 
     private static JSONObject get(Context c, String path) throws IOException {

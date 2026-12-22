@@ -22,8 +22,10 @@ import java.util.Map;
 final class Decoder implements Runnable {
     private final Context ctx;
     private final Tape tape;
-    private final String url;
-    private final Map<String, String> headers;
+    private String url;
+    private Map<String, String> headers;
+    /** Une autre adresse du serveur Plex a déjà été cherchée : une seule fois par morceau. */
+    private boolean relocated;
     private volatile boolean cancelled;
     private Thread thread;
     private final Runnable onDone;
@@ -128,12 +130,25 @@ final class Decoder implements Runnable {
     public void run() {
         MediaExtractor ex = new MediaExtractor();
         MediaCodec dec = null;
+        boolean again = false;
         try {
             if (url.startsWith("http")) {
-                if (noNetwork() && !cancelled) {
+                int net = probe(3000);
+                if (net != REACHED && relocate()) net = REACHED;
+                // serveur Plex muet à toutes ses adresses : un dernier essai plus patient, puis on le dit
+                boolean mute = net == MUTE && relocated && probe(5000) != REACHED;
+                if ((net == NO_NETWORK || mute) && !cancelled) {
                     // sans réseau, l'extracteur réessaie longtemps : on le dit tout de suite
-                    tape.fail = Tape.FAIL_OFFLINE;
-                    tape.error = "pas de réseau";
+                    tape.fail = mute ? Tape.FAIL_UNREACHABLE : Tape.FAIL_OFFLINE;
+                    tape.error = mute ? "serveur injoignable" : "pas de réseau";
+                    tape.done = true;
+                    return;
+                }
+                int no = cancelled ? 0 : refused(status(3000));
+                if (no != 0) {
+                    // refus net (session expirée, fichier disparu) : l'extracteur insisterait plus de 30 s
+                    tape.fail = no;
+                    tape.error = "refusé par le serveur";
                     tape.done = true;
                     return;
                 }
@@ -225,7 +240,8 @@ final class Decoder implements Runnable {
                             prevL = L; prevR = R;
                             g++;
                         }
-                        tape.decoded = frames;
+                        // second passage (autre adresse) : ce qui était déjà chargé reste lisible
+                        tape.decoded = Math.max(tape.decoded, frames);
                     }
                     dec.releaseOutputBuffer(oi, false);
                     if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outEos = true;
@@ -243,9 +259,13 @@ final class Decoder implements Runnable {
             if (!cancelled) {
                 // le message brut ne va qu'au journal ; l'écran affiche la cause classée
                 android.util.Log.w("Spin", "Lecture impossible : " + tape.track.title, e);
-                tape.fail = classify(e, tape.decoded);
-                tape.error = e.getMessage() != null ? e.getMessage() : "lecture impossible";
-                tape.done = true;
+                int fail = classify(e, tape.decoded);
+                again = fail == Tape.FAIL_UNREACHABLE && relocate();
+                if (!again) {
+                    tape.fail = fail;
+                    tape.error = e.getMessage() != null ? e.getMessage() : "lecture impossible";
+                    tape.done = true;
+                }
             }
         } finally {
             if (dec != null) {
@@ -253,31 +273,47 @@ final class Decoder implements Runnable {
                 dec.release();
             }
             ex.release();
-            if (!cancelled && onDone != null) onDone.run();
+            if (!again && !cancelled && onDone != null) onDone.run();
         }
+        if (again && !cancelled) run();
     }
 
+    /** Plex joignable autrement (on a quitté le Wi-Fi de la maison) ? Cherche une fois et change d'adresse. */
+    private boolean relocate() {
+        if (relocated || cancelled || tape.track.kind != Track.PLEX) return false;
+        relocated = true;
+        tape.searching = true;
+        try {
+            if (!Plex.reconnect(ctx)) return false;
+            url = Plex.streamUrl(ctx, tape.track);
+            headers = Plex.headers(ctx);
+            return true;
+        } finally { tape.searching = false; }
+    }
+
+    private static final int REACHED = 0, MUTE = 1, NO_NETWORK = 2;
+
     /**
-     * Le téléphone n'a-t-il pas de réseau du tout ? Une résolution du nom et une connexion brève au serveur
+     * Le serveur répond-il, ou le téléphone n'a-t-il pas de réseau du tout ? Une résolution du nom et une connexion brève au serveur
      * (sans permission d'état du réseau) : en mode avion, elles échouent aussitôt. Un serveur lent ou éteint
      * n'est pas tranché ici : l'extracteur et classify s'en chargent.
      */
-    private boolean noNetwork() {
+    private int probe(int timeoutMs) {
         try {
             java.net.URL u = new java.net.URL(url);
             int port = u.getPort() > 0 ? u.getPort() : u.getDefaultPort();
             java.net.InetAddress a = java.net.InetAddress.getByName(u.getHost());
             try (java.net.Socket so = new java.net.Socket()) {
-                so.connect(new java.net.InetSocketAddress(a, port), 3000);
+                so.connect(new java.net.InetSocketAddress(a, port), timeoutMs);
             }
-            return false;
+            return REACHED;
         } catch (java.net.UnknownHostException x) {
-            return true;
+            return NO_NETWORK;
         } catch (IOException x) {
             String m = String.valueOf(x.getMessage());
-            return m.contains("ENETUNREACH") || m.contains("Network is unreachable");
+            return m.contains("ENETUNREACH") || m.contains("Network is unreachable") ? NO_NETWORK : MUTE;
         } catch (Exception x) {
-            return false;
+            return REACHED;
         }
     }
 
@@ -297,16 +333,9 @@ final class Decoder implements Runnable {
             }
             return frames > 0 ? Tape.FAIL_OTHER : Tape.FAIL_FORMAT;
         }
-        java.net.HttpURLConnection c = null;
         try {
-            c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-            c.setConnectTimeout(5000);
-            c.setReadTimeout(5000);
-            if (headers != null) for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
-            c.setRequestProperty("Range", "bytes=0-0");
-            int code = c.getResponseCode();
-            if (code == 401 || code == 403) return Tape.FAIL_EXPIRED;
-            if (code == 404 || code == 410) return Tape.FAIL_MISSING;
+            int code = request(5000), no = refused(code);
+            if (no != 0) return no;
             if (code >= 400) return Tape.FAIL_OTHER;
             // le serveur répond et livre le fichier : c'est le format, ou une coupure en cours de route
             return frames > 0 ? Tape.FAIL_OTHER : Tape.FAIL_FORMAT;
@@ -318,9 +347,32 @@ final class Decoder implements Runnable {
             return Tape.FAIL_UNREACHABLE;
         } catch (Exception x) {
             return Tape.FAIL_OTHER;
-        } finally {
-            if (c != null) c.disconnect();
         }
+    }
+
+    /** Refus sans appel d'après le code HTTP (Tape.FAIL_…), 0 sinon. */
+    private static int refused(int code) {
+        return code == 401 || code == 403 ? Tape.FAIL_EXPIRED : code == 404 || code == 410 ? Tape.FAIL_MISSING : 0;
+    }
+
+    /** Code HTTP du flux, 0 si le serveur tarde ou ne répond pas : la suite tranchera. */
+    private int status(int timeoutMs) {
+        try { return request(timeoutMs); } catch (Exception e) { return 0; }
+    }
+
+    /** Demande un seul octet du flux ; la connexion reste ouverte pour l'extracteur, qui la reprend. */
+    private int request(int timeoutMs) throws IOException {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(timeoutMs);
+        c.setReadTimeout(timeoutMs);
+        if (headers != null) for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
+        c.setRequestProperty("Range", "bytes=0-0");
+        boolean read = false;
+        try {
+            int code = c.getResponseCode();
+            if (code == 206) try (java.io.InputStream in = c.getInputStream()) { while (in.read() >= 0) { } read = true; }
+            return code;
+        } finally { if (!read) c.disconnect(); }
     }
 
     private static short clamp(float v) {

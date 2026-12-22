@@ -125,6 +125,7 @@ final class Downloads {
                 new File(e.cover).delete();
         }
         save(c);
+        Library.changed();
     }
 
     /** Télécharge les morceaux de serveur pas encore présents, un par un, en arrière-plan.
@@ -202,6 +203,7 @@ final class Downloads {
             e.cover = cover;
             load(c).put(t.key(), e);
             save(c);
+            Library.changed();
         }
         return true;
     }

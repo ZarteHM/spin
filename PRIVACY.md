@@ -1,6 +1,6 @@
 # Politique de confidentialité de Spin
 
-*Dernière mise à jour : 19 décembre 2026*
+*Dernière mise à jour : 22 décembre 2026*
 
 Spin est un lecteur de musique. Il ne collecte, ne vend et ne partage **aucune donnée personnelle**.
 Il n'y a ni publicité, ni statistiques d'usage, ni outil de suivi, ni compte Spin.
@@ -22,6 +22,13 @@ Spin ne se connecte qu'aux services que **vous** choisissez d'ajouter :
 
 Ces informations ne sont jamais envoyées au développeur de Spin ni à personne d'autre.
 
+## En voiture
+
+Quand vous utilisez Android Auto ou l'assistant du téléphone, Spin leur fournit, sur le téléphone, ce qu'il faut
+pour afficher et lancer votre musique : noms des albums, artistes, listes et morceaux, pochettes et état de la
+lecture. Il ne leur donne jamais les jetons ni l'adresse de vos serveurs. Les demandes à la voix sont traitées par
+votre assistant, selon sa propre politique de confidentialité ; Spin n'en reçoit que le texte.
+
 ## Les autorisations
 
 - **Internet** : lire la musique de vos serveurs Jellyfin ou Plex.
@@ -39,7 +46,7 @@ Pour toute question : https://github.com/ZarteHM/spin/issues
 
 # Spin privacy policy
 
-*Last updated: December 19, 2026*
+*Last updated: December 22, 2026*
 
 Spin is a music player. It does **not collect, sell or share any personal data**. There are no ads, no
 analytics, no tracking and no Spin account.
@@ -51,6 +58,11 @@ Spin only connects to the services **you** add: your own Jellyfin server (addres
 token are used only to play your music and sync favourites there), and Plex (sign-in happens on plex.tv,
 then Spin plays your music from your Plex servers; this is subject to Plex's own privacy policy). None of
 this is ever sent to Spin's developer or anyone else.
+
+In the car: when you use Android Auto or your phone's assistant, Spin gives them, on the phone, what they need to
+show and play your music (names of albums, artists, playlists and tracks, covers, playback state), never your
+server tokens or addresses. Voice requests are handled by your assistant under its own privacy policy; Spin only
+receives the text.
 
 Permissions: Internet (stream from your servers), notifications and playback service (playback controls,
 music with the screen off), vibration (light haptics). Spin only reads the music folders you pick yourself

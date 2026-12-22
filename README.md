@@ -137,6 +137,21 @@ changer de DJ ou de l'arrêter ; lire un album à la main l'arrête aussi.
   oublie alors le jeton du serveur.
 - Genres : lus dans les étiquettes des fichiers et fournis par Jellyfin (par morceau) et Plex (par album).
 
+## En voiture (Android Auto)
+
+Téléphone relié à la voiture, Spin se parcourt et se pilote depuis son écran, même sans avoir ouvert l'app.
+C'est la voiture qui dessine l'écran : pas de vinyle, mais vos pochettes et vos listes.
+
+- Quatre onglets : **Accueil** (les DJ, récemment écoutés, ajoutés récemment), **Listes**, **Albums** et
+  **Artistes**, rangés par initiale au-delà de 100.
+- **Un toucher lance la musique** : un album ou une liste dans l'ordre, un artiste ou les morceaux téléchargés en
+  aléatoire. Pour choisir un morceau précis : la file d'attente de la voiture, ou la voix.
+- En lecture : J'aime, Aléatoire et Répéter, en plus des commandes habituelles.
+- **À la voix** : « mets … sur Spin », avec un artiste, un album, un titre, une liste, un genre ou un DJ.
+- Quand la voiture se relie, la vitesse revient à ×1 et la lecture à l'endroit. Quand on la débranche, pause.
+- Avec l'APK de GitHub, Spin peut rester masqué : dans les réglages d'Android Auto, touchez plusieurs fois la
+  version pour ouvrir les paramètres pour les développeurs, puis activez « Sources inconnues ».
+
 ## Le reste
 
 - Enchaînement sans blanc : le morceau suivant est préparé pendant la lecture.

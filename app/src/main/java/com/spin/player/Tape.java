@@ -31,6 +31,8 @@ final class Tape {
     /** Cause de l'erreur, classée par le décodeur (pour un message clair à l'écran). */
     static final int FAIL_OTHER = 0, FAIL_OFFLINE = 1, FAIL_UNREACHABLE = 2, FAIL_EXPIRED = 3, FAIL_MISSING = 4, FAIL_FORMAT = 5;
     volatile int fail = FAIL_OTHER;
+    /** Le serveur ne répond pas à son adresse : on en cherche une autre (ce temps ne compte pas comme un chargement lent). */
+    volatile boolean searching;
     /** Morceau de serveur lu depuis son téléchargement (sans réseau). */
     volatile boolean offline;
     /** Qualité du fichier source (avant conversion pour la sortie) : codec, fréquence, bits, débit, canaux. */

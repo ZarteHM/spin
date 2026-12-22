@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -1141,6 +1142,13 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         if (handleInstallStatus(in)) return true;
         List<Uri> uris = new ArrayList<>();
         String a = in.getAction();
+        if (MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH.equals(a)) {
+            // « Mets X sur Spin » dit au téléphone
+            try { PlaybackService.search(this, in.getStringExtra(android.app.SearchManager.QUERY), in.getExtras()); }
+            catch (RuntimeException ignored) {} // demande illisible
+            setIntent(new Intent(this, MainActivity.class));
+            return true;
+        }
         if (Intent.ACTION_VIEW.equals(a) && in.getData() != null) uris.add(in.getData());
         else if (Intent.ACTION_SEND.equals(a)) {
             Uri u = in.getParcelableExtra(Intent.EXTRA_STREAM);

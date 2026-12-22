@@ -55,6 +55,16 @@ Demandes de l'utilisatrice (2026-12-21, suite).
 | 30 | Listes Jellyfin/Plex affichées comme une liste de Spin : pochette, place dans « Vos listes » de l'Accueil, même appui long/⋮, ouverture sans attente visible (lecture seule gardée) | designer → développeur | fait (validé après contre-test, `docs/tests/listes-serveurs.md`) ; réserves : Plex non testé sur vrai serveur, déconnexion/reconnexion et accents non testés, titre des lignes à tuile décalé de 10 px (préexistant) | une liste de serveur ne se distingue d'une liste Spin que par la mention de sa source | `docs/design/listes-serveurs.md` |
 | 31 | Album ouvert depuis la page d'un artiste : afficher tout l'album, pas seulement les morceaux de l'artiste (`LibraryPanel.albumsPage` construit l'album à partir des morceaux de l'artiste) | développeur | fait (validé ; réserve mineure : `wholeAlbum` relit la bibliothèque sur le fil principal) | l'album d'une compilation ouvert depuis un artiste montre tous ses morceaux | — |
 
+Demande de l'utilisatrice (2026-12-22) : Android Auto.
+
+| # | Tâche | Rôle | Statut | Critère de fin | Spec |
+|---|-------|------|--------|----------------|------|
+| 32 | Android Auto, spec : arborescence, commandes en lecture, textes, états vides et hors ligne | designer | fait | spec avec critères vérifiables | `docs/design/android-auto.md` |
+| 33 | Android Auto, socle : `PlaybackService` en `MediaBrowserService` (SDK seul), déclaration voiture dans le manifeste, appelants vérifiés, lecture lancée app fermée, service qui survit à la pause tant que la voiture est reliée | développeur | fait (validé avec réserves → tâche 36, `docs/tests/android-auto.md` ; jamais vu dans le vrai Android Auto) | Spin apparaît dans Android Auto et joue un morceau, app jamais ouverte ; notification et écouteurs inchangés | `docs/design/android-auto.md` |
+| 34 | Android Auto, contenu : catalogue, pochettes, file, aléatoire/répéter/J'aime, erreurs, recherche vocale | développeur | fait (validé avec réserves → tâche 36 ; Plex hors de la maison non vérifié) | critères de la spec | `docs/design/android-auto.md` |
+| 35 | Android Auto, test (client de test du navigateur média, puis simulateur de voiture DHU, à installer) et README/PRIVACY | testeur / développeur | fait avec réserves : simulateur DHU non fait, liste « À vérifier en voiture » du rapport à dérouler | verdict `validé` | — |
+| 36 | Android Auto, bugs du test : musique sans notification si Android refuse le premier plan (1) ; musique qui reste coupée après une demande introuvable pendant une attente (2) ; message simple qui ne s'efface pas (3) ; pas de « Réessayer » au téléphone voiture reliée (4) ; morceau chargé à la simple liaison | développeur | à faire | points revérifiés sur émulateur | `docs/tests/android-auto.md` |
+
 ## Décisions
 
 - 2026-12-20 : audit du lecteur fait à la lecture du code uniquement (pas de build ni d'émulateur sur ce poste). 13 vérifications à faire sur téléphone, listées à la fin du rapport.
@@ -68,3 +78,7 @@ Demandes de l'utilisatrice (2026-12-21, suite).
 - 2026-12-21 : arrêt demandé par l'utilisatrice une fois ses 4 points vus. Rien n'est commité. Non testés sur appareil : 13, 14, 20, 22, 23 (3e série abandonnée). Spin debug (spin-test-5) installé sur le téléphone par `install -r`, données gardées.
 - Ordre proposé : 1 (bug) et 11 (technique) directement au développeur dès que le build marche ; en parallèle, specs du designer pour 2-3, puis 5-10. Le 4 (TalkBack) passe après les specs qui modifient les contrôles.
 - 2026-12-21 (tâche 30) : choix le plus simple, les listes des serveurs restent en lecture seule (pas d'ajout ni de renommage envoyés au serveur).
+- 2026-12-22 (tâches 32-35) : « Android car » compris comme Android Auto (téléphone relié à la voiture), pas Android Automotive (app installée dans la voiture). Interface dessinée par la voiture : ni vinyle ni fond Spin à l'écran. API du SDK (`MediaBrowserService`), aucune dépendance.
+- 2026-12-22 (tâche 32) : spec retenue telle quelle. Un toucher lance la lecture, pas de page des morceaux d'un album en voiture ; genres à la voix seulement ; vitesse ×1 et lecture à l'endroit à la liaison. À confirmer par l'utilisatrice à l'usage.
+- 2026-12-22 (tâche 34) : acceptés, 4 touchers en comptant l'onglet quand une initiale dépasse 100 éléments (3 une fois dans l'onglet), et tuile sombre aux couleurs de Spin pour un album ou artiste sans pochette. Changements côté téléphone à tester aussi : fin de morceau après un flux en échec, erreurs serveur annoncées plus vite, adresse Plex de secours, « Mets X sur Spin ».
+- 2026-12-22 : v4.0 publiée à la demande de l'utilisatrice avec les tâches 32-35 ; les bugs connus sont dans la tâche 36.

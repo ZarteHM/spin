@@ -25,6 +25,7 @@ final class History {
 
     private static final int MAX = 3000;
     private static LinkedHashMap<String, Entry> map;
+    static volatile int version;
 
     private static File file(Context c) { return new File(c.getFilesDir(), "history.json"); }
 
@@ -53,6 +54,7 @@ final class History {
         e.count++;
         e.last = System.currentTimeMillis();
         m.put(t.key(), e); // le plus récent en dernier
+        version++;
         while (m.size() > MAX) m.remove(m.keySet().iterator().next());
         save(c);
     }

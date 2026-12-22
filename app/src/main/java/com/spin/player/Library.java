@@ -34,6 +34,11 @@ final class Library {
 
     private static volatile List<Track> all = null;
 
+    private static final java.util.concurrent.atomic.AtomicInteger changes = new java.util.concurrent.atomic.AtomicInteger();
+    /** Morceaux, listes ou téléchargements modifiés : ce que montre la voiture est à revoir. */
+    static void changed() { changes.incrementAndGet(); }
+    static int changes() { return changes.get(); }
+
     static List<String> folders(Context c) {
         List<String> l = new ArrayList<>();
         try {
@@ -116,6 +121,7 @@ final class Library {
         catch (Exception ignored) {}
         sort(out);
         synchronized (Library.class) { all = out; }
+        changed();
     }
 
     private static String folderName(String docId) {
@@ -234,6 +240,33 @@ final class Library {
 
     static List<Group> albums(Context c) { return albums(everything(c)); }
 
+    /** Les n albums écoutés le plus récemment, parmi albums. */
+    static List<Group> recentAlbums(Context c, List<Group> albums, int n) {
+        Map<String, Group> byKey = new HashMap<>();
+        for (Group g : albums) byKey.put(g.key, g);
+        List<Group> l = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Track t : History.recent(c, 300)) {
+            Group g = byKey.get(t.albumKey());
+            if (g != null && seen.add(g.key)) l.add(g);
+            if (l.size() >= n) break;
+        }
+        return l;
+    }
+
+    /** Les n albums ajoutés le plus récemment (date de leur morceau le plus neuf), parmi albums. */
+    static List<Group> newestAlbums(List<Group> albums, int n) {
+        List<Group> byDate = new ArrayList<>();
+        final Map<Group, Long> added = new HashMap<>();
+        for (Group g : albums) {
+            long m = 0;
+            for (Track t : g.tracks) m = Math.max(m, t.added);
+            if (m > 0) { added.put(g, m); byDate.add(g); }
+        }
+        Collections.sort(byDate, (a, b) -> Long.compare(added.get(b), added.get(a)));
+        return new ArrayList<>(byDate.subList(0, Math.min(n, byDate.size())));
+    }
+
     /** Regroupe des morceaux par album, triés par nom. */
     static List<Group> albums(List<Track> tracks) {
         Map<String, Group> m = new LinkedHashMap<>();
@@ -256,9 +289,11 @@ final class Library {
         return l;
     }
 
-    static List<Group> artists(Context c) {
+    static List<Group> artists(Context c) { return artists(everything(c)); }
+
+    static List<Group> artists(List<Track> tracks) {
         Map<String, Group> m = new HashMap<>();
-        for (Track t : everything(c)) {
+        for (Track t : tracks) {
             String k = t.artist == null || t.artist.isEmpty() ? "Artiste inconnu" : t.artist;
             Group g = m.get(k.toLowerCase(Locale.ROOT));
             if (g == null) { g = new Group(k); m.put(k.toLowerCase(Locale.ROOT), g); }
@@ -273,9 +308,11 @@ final class Library {
         return l;
     }
 
-    static List<Group> genres(Context c) {
+    static List<Group> genres(Context c) { return genres(everything(c)); }
+
+    static List<Group> genres(List<Track> tracks) {
         Map<String, Group> m = new HashMap<>();
-        for (Track t : everything(c))
+        for (Track t : tracks)
             for (String gn : t.genres()) {
                 String k = gn.toLowerCase(Locale.ROOT);
                 Group g = m.get(k);

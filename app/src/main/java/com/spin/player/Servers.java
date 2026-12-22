@@ -131,6 +131,7 @@ final class Servers {
                         s.error = null;
                     }
                     changed = true;
+                    Library.changed();
                 } catch (Exception e) {
                     s.error = e.getMessage() != null ? e.getMessage() : "serveur injoignable";
                 }

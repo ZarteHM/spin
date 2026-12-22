@@ -48,6 +48,8 @@ final class Player implements AudioEngine.Listener {
     private Decoder curDec, nxtDec;
     private static int serial = 0;
     private int failures = 0;
+    /** Position demandée au chargement (trames) : gardée pour réessayer si rien n'est arrivé. */
+    private double startAt;
 
     /** Pochette du morceau en cours (ou null). */
     volatile Bitmap cover;
@@ -228,7 +230,7 @@ final class Player implements AudioEngine.Listener {
         if (current() == null) return;
         failures = 0;
         autoSkipping = false;
-        load(index, true, engine.pos);
+        load(index, true, cur != null && cur.error != null && startAt > cur.decoded ? startAt : engine.pos);
     }
 
     synchronized void play() {
@@ -306,6 +308,7 @@ final class Player implements AudioEngine.Listener {
         if (i < 0 || i >= queue.size()) return;
         index = i;
         ended = false;
+        startAt = startFrames;
         Track t = queue.get(i);
         Tape old = cur;
         try {
@@ -436,8 +439,16 @@ final class Player implements AudioEngine.Listener {
 
     @Override
     public void onEnded() {
+        final Tape was = engine.tape();
         h.post(() -> {
             synchronized (Player.this) {
+                if (was != cur) return; // un autre morceau a été lancé entre-temps
+                if (was != null && was.error != null) {
+                    // pas une vraie fin mais un échec : même traitement (saut ou arrêt), que le moteur ou le décodeur parle en premier
+                    autoSkipping = true;
+                    afterDecode();
+                    return;
+                }
                 int n = nextIndex();
                 if (n >= 0 && n != index || repeat == REPEAT_ONE) load(n, true, 0);
                 else { engine.seek(0); ended = n < 0; version++; save(); }

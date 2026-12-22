@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto : Spin est une app multimédia, la voiture dessine l'interface. -->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>

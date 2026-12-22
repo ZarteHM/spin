@@ -63,6 +63,21 @@ final class Playlists {
         return local;
     }
 
+    /** Copies des listes de Spin, sûres hors du fil principal. */
+    static synchronized List<Pl> localCopy(Context c) {
+        List<Pl> l = new ArrayList<>();
+        for (Pl p : local(c)) {
+            Pl q = new Pl();
+            q.kind = p.kind;
+            q.id = p.id;
+            q.name = p.name;
+            q.tracks.addAll(p.tracks);
+            q.count = q.tracks.size();
+            l.add(q);
+        }
+        return l;
+    }
+
     static synchronized void save(Context c) {
         JSONArray a = new JSONArray();
         try {
@@ -74,6 +89,7 @@ final class Playlists {
             }
             Files.write(file(c).toPath(), a.toString().getBytes(StandardCharsets.UTF_8));
         } catch (Exception ignored) {}
+        Library.changed();
     }
 
     static synchronized Pl create(Context c, String name) {
@@ -104,6 +120,24 @@ final class Playlists {
     /** Vrai si les listes des serveurs n'ont jamais été lues, ou plus depuis 5 minutes. */
     static boolean stale() { return remoteAt == 0 || System.currentTimeMillis() - remoteAt > 5 * 60_000L; }
 
+    /** Vrai une fois les listes de ce serveur vraiment lues dans cette session. */
+    static boolean known(int kind) { return remoteAt != 0 && remoteError[kind] == null; }
+
+    /** Vrai si la dernière lecture a échoué (au moins en partie) il y a plus d'une minute. */
+    static boolean failedAWhileAgo() {
+        return (remoteError[JELLYFIN] != null || remoteError[PLEX] != null) && System.currentTimeMillis() - remoteAt > 60_000L;
+    }
+
+    /** « 24 morceaux · Plex » ; « 12 morceaux » pour une liste de Spin ; « Plex » seul si le nombre est inconnu. */
+    static String info(Pl pl) {
+        List<Track> t = cached(pl);
+        int n = t != null ? t.size() : pl.count;
+        String src = pl.kind == JELLYFIN ? "Jellyfin" : pl.kind == PLEX ? "Plex" : null;
+        String cnt = n >= 0 ? Library.count(n) : null;
+        if (src == null) return cnt != null ? cnt : "";
+        return cnt != null ? cnt + " · " + src : src;
+    }
+
     /** Après la déconnexion d'un serveur : ses listes (et leur contenu gardé) ne sont plus montrées. */
     static void forget(int kind) {
         List<Pl> l = new ArrayList<>();
@@ -111,6 +145,7 @@ final class Playlists {
         remote = l;
         remoteError[kind] = null;
         synchronized (cache) { cache.keySet().removeIf(k -> k.startsWith(kind + ":")); }
+        Library.changed();
     }
 
     /** Relit les listes des serveurs connectés, en arrière-plan ; celles d'un serveur injoignable restent. */
@@ -137,6 +172,7 @@ final class Playlists {
             remote = out;
             remoteAt = System.currentTimeMillis();
             loadingRemote = false;
+            Library.changed();
             if (done != null) new android.os.Handler(android.os.Looper.getMainLooper()).post(done);
         }, "spin-playlists").start();
     }
@@ -161,6 +197,7 @@ final class Playlists {
         if (p.editable()) return new ArrayList<>(p.tracks);
         List<Track> t = p.kind == JELLYFIN ? Jellyfin.playlistItems(c, p.id) : Plex.playlistItems(c, p.id);
         synchronized (cache) { cache.put(p.kind + ":" + p.id, t); }
+        Library.changed();
         return t;
     }
 

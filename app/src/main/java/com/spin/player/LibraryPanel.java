@@ -3,7 +3,6 @@ package com.spin.player;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.Outline;
@@ -11,7 +10,6 @@ import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
-import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -830,8 +828,6 @@ final class LibraryPanel extends LinearLayout {
         emptyLibrary(p);
         List<Library.Group> albums = Library.albums(c);
         if (albums.isEmpty()) return p;
-        java.util.Map<String, Library.Group> byKey = new java.util.HashMap<>();
-        for (Library.Group g : albums) byKey.put(g.key, g);
 
         // les DJ
         p.rows.add(section("Les DJ de Spin"));
@@ -854,29 +850,13 @@ final class LibraryPanel extends LinearLayout {
 
         // récemment écoutés
         List<Row> recent = new ArrayList<>();
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        for (Track t : History.recent(c, 300)) {
-            Library.Group g = byKey.get(t.albumKey());
-            if (g != null && seen.add(g.key)) recent.add(card(g));
-            if (recent.size() >= 14) break;
-        }
+        for (Library.Group g : Library.recentAlbums(c, albums, 14)) recent.add(card(g));
         if (!recent.isEmpty()) { p.rows.add(section("Récemment écoutés")); p.rows.add(carousel(recent, 0)); }
 
         // ajoutés récemment
-        List<Library.Group> byDate = new ArrayList<>();
-        final java.util.Map<Library.Group, Long> added = new java.util.HashMap<>();
-        for (Library.Group g : albums) {
-            long m = 0;
-            for (Track t : g.tracks) m = Math.max(m, t.added);
-            if (m > 0) { added.put(g, m); byDate.add(g); }
-        }
-        java.util.Collections.sort(byDate, (a, b) -> Long.compare(added.get(b), added.get(a)));
-        if (!byDate.isEmpty()) {
-            List<Row> nw = new ArrayList<>();
-            for (int i = 0; i < Math.min(14, byDate.size()); i++) nw.add(card(byDate.get(i)));
-            p.rows.add(section("Ajoutés récemment"));
-            p.rows.add(carousel(nw, 0));
-        }
+        List<Row> nw = new ArrayList<>();
+        for (Library.Group g : Library.newestAlbums(albums, 14)) nw.add(card(g));
+        if (!nw.isEmpty()) { p.rows.add(section("Ajoutés récemment")); p.rows.add(carousel(nw, 0)); }
 
         // listes : Titres aimés, listes de Spin, puis celles des serveurs déjà lues (relues en fond si besoin)
         refreshServerPlaylists();
@@ -923,16 +903,6 @@ final class LibraryPanel extends LinearLayout {
         if (!stack.isEmpty() && atRoot() && (tab == T_PLAYLISTS || tab == T_HOME)) refresh();
     }
 
-    /** « 24 morceaux · Plex » ; « 12 morceaux » pour une liste de Spin ; « Plex » seul si le nombre est inconnu. */
-    private static String playlistInfo(Playlists.Pl pl) {
-        List<Track> t = Playlists.cached(pl);
-        int n = t != null ? t.size() : pl.count;
-        String src = pl.kind == Playlists.JELLYFIN ? "Jellyfin" : pl.kind == Playlists.PLEX ? "Plex" : null;
-        String cnt = n >= 0 ? Library.count(n) : null;
-        if (src == null) return cnt != null ? cnt : "";
-        return cnt != null ? cnt + " · " + src : src;
-    }
-
     /** Pochette d'une liste : image du serveur, sinon celle du 1er morceau (contenu déjà lu), sinon null (tuile). */
     private static String playlistCover(Playlists.Pl pl) {
         if (pl.art != null && !missing.contains(pl.art) && !failed.contains(pl.art)) return pl.art;
@@ -945,7 +915,7 @@ final class LibraryPanel extends LinearLayout {
         for (Row r : rows) {
             if (r.carousel != null) syncPlaylistRows(r.carousel);
             if (r.pl == null) continue;
-            r.sub = playlistInfo(r.pl);
+            r.sub = Playlists.info(r.pl);
             r.cover = playlistCover(r.pl);
             r.iconTile = r.cover == null;
         }
@@ -954,7 +924,7 @@ final class LibraryPanel extends LinearLayout {
     private Row playlistRow(Playlists.Pl pl) {
         Row r = new Row();
         r.title = pl.name;
-        r.sub = playlistInfo(pl);
+        r.sub = Playlists.info(pl);
         r.icon = R.drawable.ic_playlist;
         r.cover = playlistCover(pl);
         r.iconTile = r.cover == null;
@@ -1099,7 +1069,7 @@ final class LibraryPanel extends LinearLayout {
         Header hd = p.header;
         hd.title = pl.name;
         hd.cover = playlistCover(pl);
-        hd.sub = playlistInfo(pl);
+        hd.sub = Playlists.info(pl);
         if (t != null) { addDownloadRow(p, p.tracks); return; }
         hd.state = state;
         hd.error = err;
@@ -1170,7 +1140,7 @@ final class LibraryPanel extends LinearLayout {
      */
     private void serverPlaylistMenu(Playlists.Pl pl, boolean fromPage) {
         Context c = getContext();
-        Sheet sh = new Sheet(c).title(pl.name, playlistInfo(pl)).art(cachedArt(playlistCover(pl)));
+        Sheet sh = new Sheet(c).title(pl.name, Playlists.info(pl)).art(cachedArt(playlistCover(pl)));
         List<Track> t = Playlists.cached(pl);
         if (t != null) {
             List<Track> tracks = new ArrayList<>(t);
@@ -1265,11 +1235,7 @@ final class LibraryPanel extends LinearLayout {
                 .show();
     }
 
-    private static String coverKey(Track t) {
-        if (t.kind == Track.JELLYFIN) return "jf:" + (t.albumRef != null ? t.albumRef : t.ref);
-        if (t.kind == Track.PLEX) return t.albumRef != null ? "px:" + t.albumRef : null;
-        return "loc:" + t.ref;
-    }
+    private static String coverKey(Track t) { return Covers.key(t); }
 
     /** Grille d'albums ; avec un en-tête Lire / Aléatoire quand tracks n'est pas nul. */
     private Page albumsPage(String title, List<Library.Group> groups, List<Track> tracks) {
@@ -1971,31 +1937,10 @@ final class LibraryPanel extends LinearLayout {
             Bitmap bm = null;
             boolean offline = false;
             try {
-                byte[] data;
-                // pochette enregistrée avec les téléchargements : sans réseau, même serveur déconnecté
-                java.io.File off = key.startsWith("jf:") ? Downloads.albumCover(getContext(), Track.JELLYFIN, key.substring(3))
-                        : key.startsWith("px:") ? Downloads.albumCover(getContext(), Track.PLEX, key.substring(3)) : null;
-                if (off != null) data = java.nio.file.Files.readAllBytes(off.toPath());
-                else if (key.startsWith("jf:")) data = Jellyfin.fetch(getContext(), Jellyfin.imageUrl(getContext(), key.substring(3), size));
-                else if (key.startsWith("px:")) data = Plex.fetch(getContext(), Plex.imageUrl(getContext(), key.substring(3), size));
-                else {
-                    MediaMetadataRetriever r = new MediaMetadataRetriever();
-                    try { r.setDataSource(getContext(), Uri.parse(key.substring(4))); data = r.getEmbeddedPicture(); }
-                    finally { try { r.release(); } catch (Exception ignored) {} }
-                }
-                if (data != null) {
-                    BitmapFactory.Options o = new BitmapFactory.Options();
-                    o.inJustDecodeBounds = true;
-                    BitmapFactory.decodeByteArray(data, 0, data.length, o);
-                    int s = 1;
-                    while (Math.max(o.outWidth, o.outHeight) / (s * 2) >= size) s *= 2;
-                    o = new BitmapFactory.Options();
-                    o.inSampleSize = s;
-                    bm = BitmapFactory.decodeByteArray(data, 0, data.length, o);
-                }
+                bm = Covers.decode(Covers.bytes(getContext(), key, size), size);
             } catch (java.io.IOException e) {
                 // réponse du serveur (« 404 »…) : vraiment absente ; sinon réseau coupé, on réessaiera
-                offline = e.getMessage() == null || !e.getMessage().matches("\\d{3}");
+                offline = !Covers.absent(e);
             } catch (Exception ignored) {}
             final Bitmap fb = bm;
             if (fb == null) {

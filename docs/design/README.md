@@ -20,6 +20,7 @@ Une spec par écran ou fonctionnalité, écrite par le sous-agent designer : `<n
 | `navigation-recherche.md` | 17 | recherche globale, défilement rapide |
 | `navigation-mineurs.md` | 21 | N-E9 à N-E18 tranchés |
 | `listes-serveurs.md` | 30 | listes Jellyfin / Plex présentées comme des listes Spin (lecture seule) |
+| `android-auto.md` | 32, 33, 34 | parcourir et piloter Spin depuis la voiture (Android Auto) : arborescence, actions, voix, messages |
 
 ## Éléments communs (définis une fois, réutilisés)
 
@@ -29,7 +30,7 @@ Une spec par écran ou fonctionnalité, écrite par le sous-agent designer : `<n
 - `ErrorBanner` (lecteur) et `StatusStrip` (bibliothèque) : `lecteur-etats.md` §A5 et §C2.
 - `Sheet.live()` (feuille d'aperçu sans voile) : `lecteur-reglages.md` §3.
 - `UndoBar` (bandeau d'annulation) : `navigation-mineurs.md` N-E15.
-- Nouvelles icônes 24 dp : `ic_collapse`, `ic_backdrop`, `ic_lights`, `ic_fluid`, `ic_info`.
+- Nouvelles icônes 24 dp : `ic_collapse`, `ic_backdrop`, `ic_lights`, `ic_fluid`, `ic_info` ; `ic_shuffle_on`, `ic_repeat_on` (`android-auto.md`).
 
 ## Ordre conseillé entre les specs
 

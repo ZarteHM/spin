@@ -104,6 +104,7 @@ final class Plex {
 
     static void logout(Context c) {
         sp(c).edit().remove("pxUserToken").remove("pxToken").remove("pxUrl").remove("pxName").remove("pxId").apply();
+        Library.changed();
     }
 
     // ---------- serveurs ----------
@@ -237,6 +238,7 @@ final class Plex {
                 if (code == 200) {
                     sp(c).edit().putString("pxUrl", cn[0]).putString("pxToken", s.token)
                             .putString("pxName", s.name).putString("pxId", s.id).apply();
+                    Library.changed();
                     return;
                 }
             } catch (IOException ignored) {}
