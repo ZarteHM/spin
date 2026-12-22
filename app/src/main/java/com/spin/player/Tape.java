@@ -18,6 +18,8 @@ final class Tape {
     static final int PEAKS = 480;
 
     final Track track;
+    /** Graine des bruits gravés dans le sillon : la même à chaque écoute du morceau. */
+    final int seed;
     private final File file;
     private RandomAccessFile raf;
     private volatile ShortBuffer buf;
@@ -44,6 +46,7 @@ final class Tape {
 
     Tape(Track t, File f, int expectedFrames) throws IOException {
         track = t;
+        seed = t.key().hashCode();
         file = f;
         expected = Math.max(0, expectedFrames);
         raf = new RandomAccessFile(f, "rw");

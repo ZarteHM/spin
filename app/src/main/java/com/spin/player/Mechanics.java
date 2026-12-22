@@ -1,20 +1,18 @@
 package com.spin.player;
 
 /**
- * Bruits de la machine, synthétisés à la volée (mono) : clac des touches, ronronnement
- * du moteur pendant la lecture, frottement de la bande quand on fait tourner la bobine,
- * et clics du métronome. Rien de tout ça n'est enregistré ni exporté.
+ * Bruits de mécanique, synthétisés à la volée (mono) : frottement du sillon quand on fait tourner
+ * le disque au doigt, et clics du métronome. Rien de tout ça n'est enregistré ni exporté.
  */
 final class Mechanics {
     private static final float SR = AudioEngine.SR;
     private int seed = 0x2545F491;
-    // clac
-    private int clackT = -1;
-    // moteur
-    private double humPh = 0;
-    private float humEnv = 0, humLp = 0;
-    // frottement
-    private float rubEnv = 0, rubLp = 0, rubHp = 0, rubPrev = 0;
+    // frottement : bruit dans un passe-bande dont le centre suit le geste
+    private static final double Q = 0.8;
+    private static final float A_ENV = (float) (1 - Math.exp(-1 / (0.003 * SR)));
+    private static final float TURN_DEC = (float) Math.exp(-1 / (0.040 * SR));
+    private float rubEnv, rubTarget, rubTurn, bp1, bp2, a1, a2;
+    private int slow, dir;
     // métronome
     private int clickT = -1;
     private float clickHz = 1400;
@@ -25,8 +23,6 @@ final class Mechanics {
         return (seed & 0xFFFF) / 32768f - 1f;
     }
 
-    void clack() { clackT = 0; }
-
     void click(boolean accent) {
         clickT = 0;
         clickPh = 0;
@@ -34,37 +30,37 @@ final class Mechanics {
     }
 
     /**
-     * @param level volume général (0..1)
-     * @param motor vitesse de la bande en lecture (0..1)
-     * @param rub   intensité du frottement au scrub (0..1)
+     * Frottement du sillon sous le doigt.
+     * @param level molette Méca (0..1)
+     * @param r     vitesse du disque pendant un geste (1 = lecture normale, négative à rebours), 0 sinon
      */
-    float next(float level, float motor, float rub) {
-        if (level <= 0.001f) { clackT = -1; humEnv = 0; rubEnv = 0; return 0; }
-        float out = 0;
-        if (clackT >= 0) {
-            float t = clackT / SR;
-            out += noise() * (float) Math.exp(-t / 0.0022) * 0.35f
-                    + (float) Math.sin(2 * Math.PI * 170 * t) * (float) Math.exp(-t / 0.009) * 0.3f;
-            if (++clackT > SR * 0.05f) clackT = -1;
+    float next(float level, double r) {
+        if (level <= 0.001f || r == 0 && rubEnv < 1e-5f) { rubEnv = rubTarget = rubTurn = bp1 = bp2 = 0; dir = 0; return 0; }
+        double speed = Math.abs(r);
+        if (speed > 0.02) {
+            int s = r > 0 ? 1 : -1;
+            if (dir != 0 && s != dir) rubTurn = 1;   // changement de sens : +6 dB qui retombent
+            dir = s;
         }
-        humEnv += (motor - humEnv) * 0.0006f;
-        if (humEnv > 0.002f) {
-            humPh += 2 * Math.PI * 100 / SR;
-            if (humPh > 2 * Math.PI) humPh -= 2 * Math.PI;
-            humLp += (noise() - humLp) * 0.02f;
-            out += ((float) Math.sin(humPh) * 0.55f + (float) Math.sin(3 * humPh) * 0.2f + humLp * 0.6f)
-                    * 0.022f * humEnv;
+        if ((slow++ & 15) == 0 || rubEnv == 0) {
+            double fc = Math.min(4500, 500 + 900 * speed), g = Math.tan(Math.PI * fc / SR);
+            a1 = (float) (1 / (1 + g * (g + 1 / Q)));
+            a2 = (float) (g * a1);
+            // même niveau quel que soit le centre : la bande passante s'élargit avec lui
+            rubTarget = (float) (Math.pow(Math.min(1, speed / 3), 0.7) * Math.sqrt(3200 / fc));
         }
-        rubEnv += (rub - rubEnv) * 0.004f;
-        if (rubEnv > 0.002f) {
-            float n = noise();
-            rubLp += (n - rubLp) * 0.35f;          // passe-bas
-            rubHp = 0.97f * (rubHp + rubLp - rubPrev); // passe-haut
-            rubPrev = rubLp;
-            out += rubHp * 0.16f * rubEnv;
-        }
-        return out * level;
+        rubEnv += ((r == 0 ? 0 : rubTarget) - rubEnv) * A_ENV;
+        rubTurn *= TURN_DEC;
+        // passe-bande à variables d'état
+        float n = noise() - bp2;
+        float band = a1 * bp1 + a2 * n, low = bp2 + a2 * bp1 + a2 * a2 / a1 * n;
+        bp1 = 2 * band - bp1;
+        bp2 = 2 * low - bp2;
+        return band * rubEnv * (1 + rubTurn) * level * RUB;
     }
+
+    /** -28 dB efficaces à Méca 100 %, réglé à la mesure. */
+    private static final float RUB = 0.184f;
 
     /** Clic du métronome, indépendant du volume des bruits de mécanique. */
     float nextClick() {

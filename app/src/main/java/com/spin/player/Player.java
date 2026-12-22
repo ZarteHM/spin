@@ -562,11 +562,19 @@ final class Player implements AudioEngine.Listener {
         engine.fxCrackle = p.getFloat("fxCrackle", 0);
         engine.fxMotor = p.getFloat("fxMotor", 0.05f);
         engine.meca = p.getFloat("meca", 0.25f);
+        if (p.contains("fxDisc")) { engine.fxDisc = p.getInt("fxDisc", Vinyl.LP33); return; }
+        // une seule fois : réglages d'avant le son de disque
+        float[] v = {engine.fxWow, engine.fxFlutter, engine.fxSat, engine.fxHiss, engine.fxLofi, engine.fxMotor, engine.fxCrackle};
+        engine.fxDisc = Presets.migrate(v);
+        engine.fxWow = v[0]; engine.fxFlutter = v[1]; engine.fxSat = v[2]; engine.fxHiss = v[3];
+        engine.fxLofi = v[4]; engine.fxMotor = v[5]; engine.fxCrackle = v[6];
+        saveSettings();
     }
 
     void saveSettings() {
         sp().edit().putFloat("fxWow", engine.fxWow).putFloat("fxFlutter", engine.fxFlutter)
                 .putFloat("fxSat", engine.fxSat).putFloat("fxHiss", engine.fxHiss).putFloat("fxLofi", engine.fxLofi).putFloat("fxCrackle", engine.fxCrackle)
-                .putFloat("fxMotor", engine.fxMotor).putFloat("meca", engine.meca).apply();
+                .putFloat("fxMotor", engine.fxMotor).putFloat("meca", engine.meca)
+                .putInt("fxDisc", engine.fxDisc).apply();
     }
 }

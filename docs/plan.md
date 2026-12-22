@@ -65,6 +65,13 @@ Demande de l'utilisatrice (2026-12-22) : Android Auto.
 | 35 | Android Auto, test (client de test du navigateur média, puis simulateur de voiture DHU, à installer) et README/PRIVACY | testeur / développeur | fait avec réserves : simulateur DHU non fait, liste « À vérifier en voiture » du rapport à dérouler | verdict `validé` | — |
 | 36 | Android Auto, bugs du test : musique sans notification si Android refuse le premier plan (1) ; musique qui reste coupée après une demande introuvable pendant une attente (2) ; message simple qui ne s'efface pas (3) ; pas de « Réessayer » au téléphone voiture reliée (4) ; morceau chargé à la simple liaison | développeur | fait (validé avec réserves, contre-test dans le rapport) ; corrigé après le contre-test, relu mais non rejoué : « Lecture bloquée » remplacé par « Rien trouvé » ; reste à voir : vraie voiture, surtout ▶ téléphone verrouillé après une longue pause | points revérifiés sur émulateur | `docs/tests/android-auto.md` |
 
+Demandes de l'utilisatrice (2026-12-22) : le vinyle.
+
+| # | Tâche | Rôle | Statut | Critère de fin | Spec |
+|---|-------|------|--------|----------------|------|
+| 37 | Bruits de vraie platine : craquements, bruit de sillon, pose du diamant, doigt sur le disque ; plus rien qui rappelle la bande dans les préréglages vinyle et les bruits de mécanique | designer → développeur | publié en 4.1 (mesuré sur ordinateur, essai rapide de l'APK sur émulateur) ; passage du testeur et avis à l'oreille à faire | on reconnaît un vinyle, pas une cassette ; à confirmer à l'oreille par l'utilisatrice | `docs/design/son-vinyle.md` |
+| 38 | Rotation du disque ralentie à l'écran (la musique garde sa vitesse) | designer → développeur | publié en 4.1 (mesuré sur ordinateur, essai rapide de l'APK sur émulateur) ; passage du testeur et avis à l'oreille à faire | disque plus calme, geste au doigt toujours précis | `docs/design/son-vinyle.md` |
+
 ## Décisions
 
 - 2026-12-20 : audit du lecteur fait à la lecture du code uniquement (pas de build ni d'émulateur sur ce poste). 13 vérifications à faire sur téléphone, listées à la fin du rapport.
@@ -84,3 +91,6 @@ Demande de l'utilisatrice (2026-12-22) : Android Auto.
 - 2026-12-22 : v4.0 publiée à la demande de l'utilisatrice avec les tâches 32-35 ; les bugs connus sont dans la tâche 36.
 - 2026-12-22 (tâche 36) : si Android refuse le premier plan, Spin se met en pause avec un message au lieu de jouer sans notification. Texte ajouté : « Lecture bloquée par Android. À l'arrêt, ouvrez Spin sur le téléphone. »
 - 2026-12-22 : v4.0.1 publiée à la demande de l'utilisatrice (tâche 36).
+- 2026-12-22 (tâche 38) : « le vinyle est trop rapide » compris comme la rotation dessinée (200°/s, un vrai 33 tours), pas la vitesse de la musique.
+- 2026-12-22 (tâches 37-38) : rotation affichée à 100°/s, bruits gardés au vrai tour de 1,8 s ; « Neuf » garde le frottement du doigt (Méca) ; 78 tours en mono. Extraits avant/après hors du dépôt : `E:\Général\Documents\Travaux\spin-ecoute-vinyle`.
+- 2026-12-22 : v4.1 publiée à la demande de l'utilisatrice (tâches 37-38), avant le passage du testeur.

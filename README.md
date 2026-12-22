@@ -22,8 +22,8 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 
 ## Le lecteur
 
-- **Le vinyle** tourne avec le morceau, la pochette de l'album en étiquette. Faites-le tourner au doigt
-  pour avancer ou reculer, avec de l'élan : lancé, il continue puis ralentit. Toucher le disque : lecture / pause.
+- **Le vinyle** tourne calmement avec le morceau (un tour en 3,6 secondes), la pochette de l'album en étiquette.
+  Faites-le tourner au doigt pour avancer ou reculer, avec de l'élan : lancé, il continue puis ralentit. Toucher le disque : lecture / pause.
   Rendu entièrement dessiné par l'app (aucune image tierce) : sillons, plages entre les morceaux, reflets fixes
   qui ne tournent pas avec le disque.
 - **Un vinyle par album** : menu ⋮ › Vinyle › « Cet album seulement », ou appui long sur un album dans
@@ -77,9 +77,13 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
   pour une vitesse continue (×0,5 à ×2), appui long pour revenir à ×1.
 - **À l'envers** (bouton à côté de la vitesse) : lecture à rebours, signalée par la pastille « ◂ À rebours »
   sous l'artiste ; la toucher remet à l'endroit.
-- **Couleur du son** : préréglages vinyle (Vinyle, Vinyle usé, 78 tours : craquements, poussière, bruit du
-  sillon) et bande (Studio, Cassette, Baladeur, Radio, Lo-fi, Grenier), et molettes pleurage, scintillement,
-  saturation, souffle, lo-fi, moteur (démarrage et arrêt), craquements, bruits de mécanique. « Neuf » : son intact.
+- **Couleur du son** : préréglages vinyle (Vinyle, Vinyle usé, 78 tours) et bande (Studio, Cassette, Baladeur,
+  Radio, Lo-fi, Grenier), et molettes pleurage, scintillement, saturation, souffle, lo-fi, moteur (démarrage et
+  arrêt), craquements, bruits de mécanique. « Neuf » : son intact.
+- **Des bruits de vraie platine** : avec les préréglages vinyle, les tics, le bruit du sillon et le grondement sont
+  gravés dans le disque. Ils tournent avec lui, reviennent au même endroit, ralentissent et s'inversent avec la
+  musique ; certains défauts repassent à chaque tour. On entend le diamant se poser à la lecture et se relever à la
+  pause, et le sillon frotter sous le doigt quand on tourne le disque (molette Méca, à 0 % : aucun de ces deux bruits).
 
 ## La bibliothèque
 

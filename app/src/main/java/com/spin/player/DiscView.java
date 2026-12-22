@@ -19,16 +19,16 @@ import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 
 /**
- * Le disque : la pochette tourne comme l'étiquette d'un vinyle (33 tours ⅓) au centre d'un
+ * Le disque : la pochette tourne comme l'étiquette d'un vinyle (16 tours ⅔) au centre d'un
  * disque gravé, dans un cadran dont l'arc montre l'avancement. On le fait tourner au doigt
  * pour avancer ou reculer, avec de l'élan ; un simple toucher met en pause ou relance.
  */
 public class DiscView extends View {
-    /** Rotation du disque : 200° par seconde de musique (33 tours ⅓ par minute). */
-    private static final double RAD_PER_SEC = Math.toRadians(200);
+    /** Rotation du disque, à l'écran comme sous le doigt : 100° par seconde de musique (16 tours ⅔ par minute). */
+    private static final double RAD_PER_SEC = Math.toRadians(100);
     private static final double DECAY_S = 0.9;
-    private static final double MAX_VEL = 7 * RAD_PER_SEC;
-    private static final double MIN_VEL = 0.3;
+    private static final double MAX_VEL = 10 * RAD_PER_SEC;
+    private static final double MIN_VEL = 0.15;
 
     private final AudioEngine engine;
     private final Runnable onTap;
@@ -75,7 +75,7 @@ public class DiscView extends View {
             lastFrameNs = now;
             velocity *= Math.exp(-dt / DECAY_S);
             double motor = engine.mode == AudioEngine.PLAY ? (engine.reverse ? -engine.speed : engine.speed) : 0;
-            double total = Math.max(-7.5, Math.min(7.5, velocity / RAD_PER_SEC + motor));
+            double total = Math.max(-11, Math.min(11, velocity / RAD_PER_SEC + motor));
             double moved = total * AudioEngine.SR * dt;
             double before = engine.scrubTarget;
             engine.scrubBy(moved);
@@ -557,7 +557,7 @@ public class DiscView extends View {
             float rr = rA + (rB - rA) * (0.08f + 0.84f * f[0]) + (float) Math.sin(a * 3 + f[3]) * 2 * d;
             float x = cx + (float) Math.cos(a) * rr, y = cy + (float) Math.sin(a) * rr;
             float lit = 0.5f + 0.5f * (float) Math.cos(a + Math.PI / 4 + f[3] * 0.3f);
-            float tw = 0.35f + 0.65f * (0.5f + 0.5f * (float) Math.sin(f[3] + liqPos * 0.15f));
+            float tw = 0.35f + 0.65f * (0.5f + 0.5f * (float) Math.sin(f[3] + liqPos * 0.30f));
             p.setColor(Style.alpha(fc[(int) f[5]], Math.round(60 + 195 * lit * tw)));
             c.drawCircle(x, y, f[2] * d * (0.7f + 0.6f * lit), p);
         }
@@ -588,7 +588,8 @@ public class DiscView extends View {
         zooDeg += dAngle;
         final int N = 12;
         // le stroboscope « fige » les positions : à chaque cran, chaque case montre l'image suivante
-        int step = (int) Math.floor(zooDeg / (360.0 / N));
+        // (un cran tous les 15° : 6,7 images par seconde, sans déplacer les cases)
+        int step = (int) Math.floor(zooDeg / 15);
         int ink = Style.paletteColor(1, Style.mix(acc, 0xFFFFFFFF, 0.6f));
         if (lum(ink) < 0.35f) ink = Style.mix(ink, 0xFFFFFFFF, 0.6f);
         int ink2 = 0xFFF4F4F6;
@@ -1108,7 +1109,7 @@ public class DiscView extends View {
                 double idle = (System.nanoTime() - lastMoveNs) / 1e9;
                 if (idle > 0.06) velocity = 0;
                 velocity = Math.max(-MAX_VEL, Math.min(MAX_VEL, velocity));
-                if (Math.abs(velocity) > 1.5 && engine.hasTape()) {
+                if (Math.abs(velocity) > 2.0 && engine.hasTape()) {
                     flinging = true;
                     lastFrameNs = System.nanoTime();
                     postOnAnimation(flingStep);

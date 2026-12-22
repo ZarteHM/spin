@@ -373,7 +373,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         bottom.addView(speedPill, spl);
         revBtn = new IconButton(this, R.drawable.ic_reverse, 22, "Lecture à l'envers");
         revBtn.setOnClickListener(v -> setReverse(!engine.reverse));
-        fxBtn = new IconButton(this, R.drawable.ic_tune, 22, "Effets de bande");
+        fxBtn = new IconButton(this, R.drawable.ic_tune, 22, "Couleur du son");
         fxBtn.setOnClickListener(v -> showFx(true));
         queueBtn = new IconButton(this, R.drawable.ic_queue, 22, "File d'attente");
         queueBtn.setOnClickListener(v -> openLibrary(LibraryPanel.T_QUEUE));
@@ -1277,24 +1277,6 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     }
 
     // ---------- effets ----------
-    static final class Profile {
-        final String name; final float[] v;
-        Profile(String n, float... v) { name = n; this.v = v; }
-    }
-
-    /** Pleurage, scintillement, saturation, souffle, lo-fi, moteur, craquements. */
-    private static final Profile[] PROFILES = {
-            new Profile("Neuf", 0f, 0f, 0f, 0f, 0f, 0.05f, 0f),
-            new Profile("Vinyle", 0.05f, 0.03f, 0.15f, 0f, 0.08f, 0.45f, 0.3f),
-            new Profile("Vinyle usé", 0.18f, 0.08f, 0.25f, 0f, 0.3f, 0.5f, 0.65f),
-            new Profile("78 tours", 0.3f, 0.12f, 0.45f, 0.1f, 0.72f, 0.4f, 1f),
-            new Profile("Studio", 0.04f, 0.05f, 0.45f, 0.08f, 0.04f, 0.3f, 0f),
-            new Profile("Cassette", 0.35f, 0.25f, 0.3f, 0.3f, 0.3f, 0.3f, 0f),
-            new Profile("Baladeur", 0.55f, 0.35f, 0.2f, 0.35f, 0.4f, 0.25f, 0f),
-            new Profile("Radio", 0.1f, 0.3f, 0.6f, 0.25f, 0.75f, 0.2f, 0f),
-            new Profile("Lo-fi", 0.45f, 0.15f, 0.25f, 0.35f, 0.6f, 0.35f, 0.15f),
-            new Profile("Grenier", 0.85f, 0.45f, 0.35f, 0.5f, 0.55f, 0.8f, 0.4f),
-    };
     private final KnobView[] fxKnobs = new KnobView[7];
     private final List<TextView> chips = new ArrayList<>();
 
@@ -1339,7 +1321,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         hs.setFadingEdgeLength(dp(32));
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setGravity(Gravity.CENTER_VERTICAL);
-        for (Profile pr : PROFILES) {
+        for (Presets pr : Presets.ALL) {
             TextView c = new TextView(this);
             c.setText(pr.name);
             c.setTextSize(14);
@@ -1384,7 +1366,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         pnl.addView(k2, k2l);
 
         TextView foot = new TextView(this);
-        foot.setText("Glissez une molette vers le haut ou le bas, double-touchez pour la remettre à zéro. Vinyle : craquements, poussière et bruit du sillon. Moteur : démarrage et arrêt de la platine. Méca : bruit du disque sous le doigt.");
+        foot.setText("Glissez une molette vers le haut ou le bas, double-touchez pour la remettre à zéro. Craquem. : tics et bruit du sillon. Moteur : démarrage et arrêt. Méca : pose du diamant et disque sous le doigt.");
         foot.setTextSize(12);
         foot.setLineSpacing(0, 1.15f);
         foot.setTextColor(Style.TEXT2);
@@ -1433,7 +1415,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         refreshChips();
     }
 
-    private void applyProfile(Profile pr) {
+    private void applyProfile(Presets pr) {
+        engine.fxDisc = pr.disc;
         engine.fxWow = pr.v[0]; engine.fxFlutter = pr.v[1]; engine.fxSat = pr.v[2];
         engine.fxHiss = pr.v[3]; engine.fxLofi = pr.v[4]; engine.fxMotor = pr.v[5]; engine.fxCrackle = pr.v[6];
         for (int i = 0; i < 7; i++) fxKnobs[i].setValue(pr.v[i]);
@@ -1443,8 +1426,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     private void refreshChips() {
         float[] cur = currentFx();
         for (int i = 0; i < chips.size(); i++) {
-            boolean on = true;
-            for (int k = 0; k < 7; k++) if (Math.abs(cur[k] - PROFILES[i].v[k]) > 0.005f) { on = false; break; }
+            boolean on = engine.fxDisc == Presets.ALL[i].disc && Presets.same(cur, Presets.ALL[i].v);
             TextView c = chips.get(i);
             c.setBackground(new android.graphics.drawable.InsetDrawable(
                     Style.ripple(on ? Style.accentRound(Style.accent, dp(18), dp) : Style.round(Style.SURFACE3, dp(18)), dp(18)), 0, dp(6), 0, dp(6)));

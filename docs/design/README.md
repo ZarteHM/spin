@@ -21,6 +21,7 @@ Une spec par écran ou fonctionnalité, écrite par le sous-agent designer : `<n
 | `navigation-mineurs.md` | 21 | N-E9 à N-E18 tranchés |
 | `listes-serveurs.md` | 30 | listes Jellyfin / Plex présentées comme des listes Spin (lecture seule) |
 | `android-auto.md` | 32, 33, 34 | parcourir et piloter Spin depuis la voiture (Android Auto) : arborescence, actions, voix, messages |
+| `son-vinyle.md` | 37, 38 | bruits de vraie platine gravés dans le sillon, doigt sur le disque, préréglages vinyle, rotation affichée à 100°/s |
 
 ## Éléments communs (définis une fois, réutilisés)
 

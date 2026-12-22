@@ -35,11 +35,11 @@ public class AudioEngine {
     /** La lecture à l'envers est arrivée au début (lu puis remis à false par le lecteur : fin de la file). */
     public volatile boolean hitStart = false;
     public volatile float volume = 1f;
-    // ---- effets de bande (0..1) et bruits de mécanique ----
+    // ---- couleur du son (0..1) et bruits de mécanique ----
     public volatile float fxWow = 0, fxFlutter = 0, fxSat = 0, fxHiss = 0, fxLofi = 0, fxMotor = 0.05f, fxCrackle = 0;
     public volatile float meca = 0.25f;
-    private volatile int clackReq = 0;
-    public void clack() { clackReq++; }
+    /** Famille de son, posée par le préréglage : Vinyl.TAPE (bande), LP33 ou SP78 (disque). */
+    public volatile int fxDisc = Vinyl.LP33;
 
     private volatile double seekReq = Double.NaN;
     private volatile boolean running = false;
@@ -141,18 +141,20 @@ public class AudioEngine {
         }
     }
 
-    private FxChain.Params lastFp;
-    private float[] lastFx = new float[6];
+    private final FxChain.Params fp = new FxChain.Params();
+    private boolean fpReady;
 
-    /** Réglages d'effets : recalculés seulement quand une molette bouge (sinon 170 fois par seconde). */
-    private FxChain.Params fxParams() {
-        float[] v = {fxWow, fxFlutter, fxSat, fxHiss, fxLofi, fxCrackle};
-        if (lastFp != null && java.util.Arrays.equals(v, lastFx)) return lastFp;
-        lastFx = v;
-        FxChain.Params fp = new FxChain.Params();
-        fp.wow = fxWow; fp.flutter = fxFlutter; fp.sat = fxSat; fp.hiss = fxHiss; fp.lofi = fxLofi; fp.crackle = fxCrackle;
+    /**
+     * Réglages d'effets (fil audio) : recalculés seulement quand une molette bouge, sans rien allouer.
+     * Sur un disque, pleurage, saturation et craquements sont l'affaire de Vinyl.
+     */
+    private FxChain.Params fxParams(boolean disc) {
+        float wow = disc ? 0 : fxWow, flutter = fxFlutter, sat = disc ? 0 : fxSat, hiss = fxHiss, lofi = fxLofi, crackle = disc ? 0 : fxCrackle;
+        if (fpReady && fp.wow == wow && fp.flutter == flutter && fp.sat == sat && fp.hiss == hiss && fp.lofi == lofi && fp.crackle == crackle) return fp;
+        fp.wow = wow; fp.flutter = flutter; fp.sat = sat; fp.hiss = hiss; fp.lofi = lofi; fp.crackle = crackle;
         fp.prepare();
-        return lastFp = fp;
+        fpReady = true;
+        return fp;
     }
 
     private void outLoop() {
@@ -173,15 +175,16 @@ public class AudioEngine {
         short[] buf = new short[N * 2];
         float[] fr = new float[2];
         FxChain fx = new FxChain();
+        Vinyl vinyl = new Vinyl();
+        Tape onDisc = null;
         Mechanics mech = new Mechanics();
         double rate = 0;
-        int lastClack = clackReq;
         int silentBlocks = 0;
         while (running) {
             // à l'arrêt et en silence depuis un moment : on met la sortie en pause et le fil dort
             if (silentBlocks > SR / 3 / N) {
                 at.pause();
-                while (running && mode != PLAY && !scrubbing && clackReq == lastClack) {
+                while (running && mode != PLAY && !scrubbing) {
                     try { Thread.sleep(12); } catch (InterruptedException ignored) {}
                 }
                 at.flush();
@@ -206,19 +209,26 @@ public class AudioEngine {
             int avail = t == null ? 0 : t.decoded;
             boolean done = t != null && t.done;
             float peak = 0;
-            FxChain.Params fp = fxParams();
+            int family = fxDisc;
+            boolean disc = family != Vinyl.TAPE;
+            FxChain.Params fp = fxParams(disc);
+            vinyl.set(family, fxCrackle, fxWow, fxSat);
+            if (t != onDisc) { onDisc = t; if (t != null) vinyl.track(t.seed); }
+            // avancement du morceau, au milieu si sa durée est inconnue
+            vinyl.progress(t != null && (done || t.expected > 0) ? Math.max(0, Math.min(1, p / Math.max(1, t.length()))) : 0.5);
             float motor = fxMotor, vol = volume, mc = meca;
             double aStart = 1 - Math.exp(-1 / ((0.004 + motor * 0.25) * SR));
             double aStop = 1 - Math.exp(-1 / ((0.006 + motor * 0.9) * SR));
-            int cq = clackReq;
-            if (cq != lastClack) { lastClack = cq; mech.clack(); }
+            vinyl.needle(m == PLAY, scrub, rate, avail > 0 && (done || reverse || p + 2 < avail), mc, N);
+            // diamant relevé : le plateau finit de s'arrêter en silence
+            if (vinyl.lifted()) aStop = 0.003;
             boolean starve = false;
             for (int k = 0; k < N; k++) {
                 fr[0] = 0; fr[1] = 0;
                 double target, smooth;
                 if (scrub) {
                     double gap = scrubTarget - p;
-                    target = Math.max(-8, Math.min(8, gap / (SR * 0.035)));
+                    target = Math.max(-16, Math.min(16, gap / (SR * 0.035)));
                     smooth = 0.01;
                 } else if (m == PLAY) {
                     target = reverse ? -speed : speed;
@@ -229,15 +239,21 @@ public class AudioEngine {
                 }
                 rate += (target - rate) * smooth;
                 double mod = fx.rateMod(fp);
+                if (disc) mod += vinyl.warp();
+                double step = 0;        // avance réelle de la tête
                 float moving = (float) Math.min(1.0, Math.abs(rate) * 3.0);
                 if (t != null && Math.abs(rate) > 1e-5) {
                     if (!done && rate > 0 && p + 2 >= avail) {
                         starve = true;                  // le flux n'a pas encore livré la suite
                     } else {
-                        t.mixInto(p, vol * moving, vol * moving, fr);
-                        p += scrub ? rate : rate * mod;
+                        // geste très rapide : la musique baisse au lieu de siffler
+                        float gain = Math.abs(rate) > 8 ? (float) (vol * moving * 8 / Math.abs(rate)) : vol * moving;
+                        t.mixInto(p, gain, gain, fr);
+                        step = scrub ? rate : rate * mod;
+                        p += step;
                         if (p < 0) {
                             p = 0;
+                            step = 0;
                             if (!scrub) rate = 0;
                             // lecture à l'envers arrivée au début : pause propre (bouton et notification à jour)
                             if (m == PLAY && !scrub && reverse) { mode = m = IDLE; hitStart = true; }
@@ -248,29 +264,34 @@ public class AudioEngine {
                                 if (n != null && n.decoded > SR / 2 && n.error == null) {
                                     // enchaînement sans blanc sur le morceau suivant
                                     p -= avail;
-                                    tape = t = n;
+                                    vinyl.follow(avail);    // le sillon continue
+                                    tape = t = onDisc = n;
                                     next = null;
                                     avail = n.decoded;
                                     done = n.done;
                                     if (listener != null) listener.onAdvanced(n);
                                 } else {
                                     p = avail;
+                                    step = 0;
                                     mode = m = IDLE;
                                     rate = 0;
                                     if (listener != null) listener.onEnded();
                                 }
                             } else {
                                 p = avail;
+                                step = 0;
                                 if (!scrub) rate = 0;
                             }
                         }
                     }
                 }
+                if (disc) vinyl.shape(fr);
                 fx.process(fr, moving, fp);
                 float a0 = Math.max(Math.abs(fr[0]), Math.abs(fr[1]));
                 if (a0 > peak) peak = a0;
-                // pas de ronronnement de moteur sous la musique : clac des touches et frottement seulement
-                float extra = mech.next(mc, 0f, scrub ? (float) Math.min(1.0, Math.abs(rate) / 2) : 0f);
+                // après le lo-fi (sinon ils sonnent bande) et après la mesure du niveau (le fond ne sursaute pas aux tics)
+                if (disc) vinyl.add(p, step, vol, fr);
+                float extra = mech.next(mc, scrub ? step : 0);
                 for (int c = 0; c < 2; c++) {
                     float s = fr[c] + extra;
                     if (s > 1f) s = 1f; else if (s < -1f) s = -1f;
@@ -279,7 +300,8 @@ public class AudioEngine {
             }
             boolean quiet = m != PLAY && !scrub && Math.abs(rate) < 1e-6;
             if (quiet) for (short sv : buf) if (sv > 2 || sv < -2) { quiet = false; break; }
-            silentBlocks = quiet ? silentBlocks + 1 : 0;
+            // le relevé du diamant vient encore : on ne s'endort pas avant
+            silentBlocks = quiet && !vinyl.waiting() ? silentBlocks + 1 : 0;
             starving = starve;
             if (Double.isNaN(seekReq)) pos = p;
             level = Math.max(peak, level * 0.85f);
