@@ -1,0 +1,1 @@
+Android Auto fixes: no more music without a notification, the previous track resumes when a request finds nothing, messages clear themselves, "Retry" also shows on the phone, and simply connecting no longer loads a track.

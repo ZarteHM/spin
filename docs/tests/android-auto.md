@@ -112,3 +112,58 @@ Il faudrait une image avec Play Store et un compte Google, ou le vrai téléphon
 8. Débrancher en pleine lecture : pause, rien sur le haut-parleur.
 
 Non testé non plus : Android 8, appel entrant, rotation.
+
+## Contre-test, tâche 36
+
+Date : 2026-12-22. Corrections non commitées, par rapport à la 4.0. Émulateur `spin_a16` (Android 16), mêmes faux serveurs ;
+commande « se placer » ajoutée au client de test.
+
+### Verdict : validé avec réserves
+
+Les 5 points sont corrigés, aucune régression trouvée au téléphone. Réserve : un défaut mineur et très rare, ci-dessous.
+
+| Point | Résultat |
+|---|---|
+| 1. Premier plan refusé | OK : pas de musique, « Lecture bloquée par Android… » |
+| 2. Introuvable pendant l'attente d'une liste | OK : message, l'ancien morceau reprend |
+| 3. Message simple | OK : effacé après 12 s de lecture ; changement de morceau non rejoué |
+| 4. Flux muet, voiture reliée | OK : bandeau et « Réessayer », reprise à 20 s ; ▶ du téléphone non rejoué |
+| 5. Simple liaison | OK : aucune requête au serveur ; ▶ part à la bonne position |
+
+### Bug
+
+**Mineur, très rare : « Rien trouvé » remplace « Lecture bloquée ».** `PlaybackService.java`, `giveUp()` : `play()` puis `tell()`.
+- Reproduire : musique en lecture, choisir en voiture une liste de serveur très lente (45 s ici). Une autre app démarre le service
+  de Spin pendant l'attente (`am start-foreground-service`), ce qui lui retire le premier plan. 18 s après, demander un nom introuvable.
+- Attendu : « Lecture bloquée par Android… ». Obtenu : musique en pause avec « Rien trouvé pour « zzz » » (vu deux fois).
+- Je n'ai pas trouvé d'autre chemin : sans cette autre app, le premier plan est gardé pendant l'attente.
+- Pistes : dans `giveUp()`, ne pas appeler `tell()` si la reprise a été refusée ; dans `ignoreStart()`, garder le premier plan
+  aussi pendant une attente ou un appel (aujourd'hui seulement si la musique joue).
+
+### Points ajoutés
+
+| Scénario | Résultat |
+|---|---|
+| Se placer pendant l'attente, musique en lecture | OK : l'ancien morceau reprend à l'endroit choisi, la liste est abandonnée |
+| Idem en pause ; idem pendant un appel | OK : reste en pause ; reprend à la fin de l'appel |
+| Pause voulue pendant un appel, avec ou sans liste attendue | OK : rien ne repart |
+| Appel simple ; appel pendant une pause | OK : reprend ; reste en pause |
+| ▶ juste après un refus, app cliente devant | OK : musique et notification |
+| ▶ encore refusé, puis Spin ouvert et ▶ | OK : le message reste, puis la musique part et il disparaît |
+| Relancer l'app | OK : morceau, position, pochette et onde. Position gardée aussi après une simple liaison |
+| Fichier audio ouvert, app fermée, avec une file ou file vide | OK |
+| Pause puis ▶ depuis la notification (20 s), touche ▶ après 45 s en fond | OK |
+| Casque débranché (annonce simulée) | OK : pause, qui dure |
+| Fin de file, puis ▶ | OK : repart du premier morceau |
+| Vitesse et lecture à l'envers après pause et reprise | OK : gardées ; vitesse gardée aussi au morceau suivant |
+| File vide | OK : Accueil affiché, pas de plantage |
+| `assembleGithubRelease` | OK : compilée, installée, joue un morceau local et un flux Jellyfin |
+
+Aucun plantage au journal.
+
+### Non testé
+
+- Vrai Android Auto, vrai Bluetooth, vrai casque, Android 8 à 15, version Play.
+- Premier lancement réel (données effacées) : file vide simulée, bibliothèque remplie.
+- Touche pause d'un casque pendant un appel : Android la réserve au système, la pause a été envoyée par le client.
+- À vérifier à la main : points 2, 5 et 7 de la liste « À vérifier en voiture ».

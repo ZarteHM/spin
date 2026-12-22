@@ -191,6 +191,7 @@ final class CarLogic {
     static final String EMPTY_LIST = "Liste vide.";
     static final String GONE = "Introuvable dans la bibliothèque.";
     static final String END = "Fin de la file";
+    static final String REFUSED = "Lecture bloquée par Android. À l'arrêt, ouvrez Spin sur le téléphone.";
 
     static String notFound(String query) { return "Rien trouvé pour « " + query.trim() + " »"; }
 

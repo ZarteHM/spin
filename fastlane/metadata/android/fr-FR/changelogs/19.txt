@@ -1,0 +1,1 @@
+Corrections pour Android Auto : plus de musique sans notification, l'ancien morceau reprend si une demande ne donne rien, les messages s'effacent, « Réessayer » s'affiche aussi sur le téléphone, et une simple liaison ne charge plus de morceau.

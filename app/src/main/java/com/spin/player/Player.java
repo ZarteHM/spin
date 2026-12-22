@@ -73,6 +73,8 @@ final class Player implements AudioEngine.Listener {
     volatile int skipped;
     /** Cause (Tape.FAIL_…) du dernier morceau sauté de lui-même. */
     volatile int skippedFail;
+    /** Bande dont le flux n'arrivait plus : le service a mis en pause (voiture reliée) ; null sinon. */
+    volatile Tape slow;
 
     private Player(Context c) {
         app = c;
@@ -233,9 +235,19 @@ final class Player implements AudioEngine.Listener {
         load(index, true, cur != null && cur.error != null && startAt > cur.decoded ? startAt : engine.pos);
     }
 
+    /** Mis en pause faute de données, et rien n'est arrivé depuis (ou le flux a fini par échouer) : à redemander. */
+    synchronized boolean stuck() {
+        return cur != null && cur == slow && (cur.error != null || !cur.done && cur.decoded <= engine.pos + AudioEngine.SR);
+    }
+
+    /** Charge le morceau retrouvé au démarrage, en pause à sa position, si ce n'est pas déjà fait. */
+    synchronized void ready() { if (cur == null && current() != null) load(index, false, engine.pos); }
+
     synchronized void play() {
         ended = false;
+        ready();
         if (cur == null) { if (!queue.isEmpty()) load(Math.max(0, index), true, 0); return; }
+        if (stuck()) { retry(); return; }
         if (cur.error != null) { load(index, true, 0); return; }
         engine.play();
     }
@@ -308,6 +320,7 @@ final class Player implements AudioEngine.Listener {
         if (i < 0 || i >= queue.size()) return;
         index = i;
         ended = false;
+        slow = null;
         startAt = startFrames;
         Track t = queue.get(i);
         Tape old = cur;
@@ -525,6 +538,7 @@ final class Player implements AudioEngine.Listener {
                 .putLong("pos", (long) engine.pos).putBoolean("shuffle", shuffle).putInt("repeat", repeat).putInt("dj", dj).apply();
     }
 
+    /** Retrouve la file, le morceau et sa position, sans rien charger : voir ready(). */
     private void restore() {
         SharedPreferences p = sp();
         try {
@@ -535,7 +549,7 @@ final class Player implements AudioEngine.Listener {
         repeat = p.getInt("repeat", REPEAT_OFF);
         dj = p.getInt("dj", -1);
         int i = p.getInt("index", -1);
-        if (i >= 0 && i < queue.size()) load(i, false, p.getLong("pos", 0));
+        if (i >= 0 && i < queue.size()) { index = i; engine.seek(p.getLong("pos", 0)); }
     }
 
     void loadSettings() {

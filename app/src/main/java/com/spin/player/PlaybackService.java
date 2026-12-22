@@ -74,13 +74,19 @@ public class PlaybackService extends MediaBrowserService {
     private CarLink link;
     /** car : une voiture est vraiment reliée ; bound : une app (Android Auto, Bluetooth…) est liée au service. */
     private boolean car, bound;
-    /** Message pour l'écran de la voiture, effacé à l'action suivante ; bloquant : remplace l'état de lecture. */
+    /**
+     * Message pour l'écran de la voiture, effacé à l'action suivante, au changement de morceau ou après 10 s de
+     * lecture ; bloquant : remplace l'état de lecture.
+     */
     private String carMessage;
     private boolean carBlocking;
+    /** Bande en place quand le message a été dit, et depuis quand la musique joue avec lui. */
+    private Tape messageTape;
+    private long messageSince;
     /** Numéro de la dernière commande : une préparation plus ancienne est abandonnée. */
     private int request;
     private static final String LIKE = "like", SHUFFLE = "shuffle", REPEAT = "repeat";
-    private static final long SLOW_MS = 15_000;
+    private static final long SLOW_MS = 15_000, MESSAGE_MS = 10_000;
     /** Seulement sur le fil bg. */
     private CarCatalog catalog;
     /** Pages déjà envoyées et leur empreinte (fil bg seulement). */
@@ -89,11 +95,11 @@ public class PlaybackService extends MediaBrowserService {
     private int seenLibrary, seenHistory, seenLikes, lastLikes;
     private long seenAt;
     private boolean looking;
-    /** Liste de serveur qu'on attend (null : aucune), et s'il faut reprendre l'ancien morceau en cas d'échec. */
+    /** Liste de serveur qu'on attend (null : aucune), et s'il faut reprendre l'ancien morceau si rien d'autre n'est lancé. */
     private Playlists.Pl waiting;
     private boolean wasPlaying;
-    /** Bande dont l'échec ou la lenteur a déjà été dit. */
-    private Tape toldTape, slowTape;
+    /** Bande dont l'échec a déjà été dit. */
+    private Tape toldTape;
     /** Chargement en cours : bande, trames reçues, et depuis quand rien n'arrive. */
     private Tape loadingTape;
     private int loadingFrames;
@@ -166,18 +172,24 @@ public class PlaybackService extends MediaBrowserService {
     };
 
     private final BroadcastReceiver noisy = new BroadcastReceiver() {
-        @Override public void onReceive(Context c, Intent i) { pause(); }
+        @Override public void onReceive(Context c, Intent i) { silence(); }
     };
 
     private final AudioManager.OnAudioFocusChangeListener focusListener = change -> {
-        if (change == AudioManager.AUDIOFOCUS_LOSS) { pausedByFocus = false; if (waiting != null) begin(); pause(); }
+        if (change == AudioManager.AUDIOFOCUS_LOSS) silence();
         else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            if (player.playing()) { pausedByFocus = true; pause(); }
+            // l'ancien morceau, coupé le temps d'une attente, repartira lui aussi au retour du son
+            if (player.playing() || wasPlaying) { pausedByFocus = true; wasPlaying = false; pause(); }
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
             player.engine.volume = 0.3f;
         } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
             player.engine.volume = 1f;
-            if (pausedByFocus) { pausedByFocus = false; player.play(); refresh(); }
+            if (pausedByFocus) {
+                pausedByFocus = false;
+                if (waiting != null) wasPlaying = true; // la liste attendue passe d'abord
+                else player.play();
+                refresh();
+            }
         }
     };
 
@@ -198,31 +210,36 @@ public class PlaybackService extends MediaBrowserService {
                 return !running && !car || super.onMediaButtonEvent(i);
             }
             @Override public void onPlay() { begin(); if (car) resume(); else play(); }
-            @Override public void onPause() { begin(); pause(); }
+            @Override public void onPause() { begin(); silence(); }
             @Override public void onSkipToNext() { begin(); player.next(); refresh(); }
             @Override public void onSkipToPrevious() { begin(); player.prev(); refresh(); }
             @Override public void onStop() { begin(); stopAll(); }
-            @Override public void onSeekTo(long ms) { begin(); player.engine.seek(ms * AudioEngine.SR / 1000.0); refresh(); }
+            @Override public void onSeekTo(long ms) {
+                choose();
+                player.engine.seek(ms * AudioEngine.SR / 1000.0);
+                if (wasPlaying) play(); else refresh();
+            }
             @Override public void onPlayFromMediaId(String id, Bundle extras) {
-                begin();
+                choose();
                 prepare(() -> catalog.choice(id), () -> catalog.gone(id), false);
             }
             @Override public void onPlayFromSearch(String query, Bundle extras) {
-                begin();
+                choose();
                 search(query, extras, false);
             }
             @Override public void onSkipToQueueItem(long id) {
-                begin();
+                choose();
                 for (int i = 0; i < shownIds.length; i++) {
                     if (shownIds[i] != id) continue;
                     int at = CarLogic.locate(player.queue(), shown.get(i), shownFrom + i);
                     if (at < 0) break;
+                    wasPlaying = false;
                     am.requestAudioFocus(focus);
                     player.jump(at);
                     refresh();
                     return;
                 }
-                tell(CarLogic.GONE, false);
+                giveUp(CarLogic.GONE, false);
             }
             @Override public void onCustomAction(String action, Bundle extras) {
                 carMessage = null; // pas begin() : une liste en attente reste attendue
@@ -259,7 +276,8 @@ public class PlaybackService extends MediaBrowserService {
         goForeground(); // exigé juste après startForegroundService
         if (!ours) { ignoreStart(startId); return START_NOT_STICKY; }
         String a = intent != null ? intent.getAction() : null;
-        if (!ACTION_START.equals(a)) begin();
+        if (ACTION_SEARCH.equals(a)) choose();
+        else if (!ACTION_START.equals(a)) begin();
         if (ACTION_TOGGLE.equals(a)) { if (player.playing()) pause(); else play(); }
         else if (ACTION_NEXT.equals(a)) player.next();
         else if (ACTION_PREV.equals(a)) player.prev();
@@ -282,9 +300,33 @@ public class PlaybackService extends MediaBrowserService {
 
     /** Nouvelle commande : le message affiché en voiture disparaît, une préparation en cours est abandonnée. */
     private void begin() {
+        choose();
+        wasPlaying = false;
+    }
+
+    /** Comme begin(), pour un choix qui peut ne rien donner : l'ancien morceau reprendra alors s'il jouait. */
+    private void choose() {
         request++;
         carMessage = null;
         if (waiting != null) { waiting = null; lastVersion = -1; }
+    }
+
+    /** Le choix n'a rien donné : l'ancien morceau reprend si une attente l'avait coupé, avec le message. */
+    private void giveUp(String message, boolean blocking) {
+        if (wasPlaying) {
+            play();
+            // reprise refusée par Android : ce message-là explique le silence, on le garde
+            if (CarLogic.REFUSED.equals(carMessage)) return;
+        }
+        tell(message, blocking);
+    }
+
+    /** Pause voulue, casque débranché ou son pris pour de bon par une autre app : rien ne repart tout seul. */
+    private void silence() {
+        if (waiting != null) begin();
+        wasPlaying = false;
+        pausedByFocus = false;
+        pause();
     }
 
     private void play() {
@@ -309,6 +351,7 @@ public class PlaybackService extends MediaBrowserService {
         idleSince = 0;
         am.abandonAudioFocusRequest(focus);
         pausedByFocus = false;
+        wasPlaying = false;
         player.engine.volume = 1f;
         stopSelf();
         if (bound) {
@@ -326,9 +369,9 @@ public class PlaybackService extends MediaBrowserService {
         am.requestAudioFocus(focus);
         Tape t = player.engine.tape();
         if (player.ended) player.replay();
-        // après un échec, ou un flux qui n'arrivait plus : on redemande le morceau, à la même position
-        else if (t != null && (t.error != null || t == slowTape && !t.done && t.decoded <= player.engine.pos + AudioEngine.SR)) player.retry();
-        else player.play();
+        // après un échec : on redemande le morceau, à la même position
+        else if (t != null && t.error != null) player.retry();
+        else player.play(); // redemande aussi un flux qui n'arrivait plus
         refresh();
     }
 
@@ -354,7 +397,7 @@ public class PlaybackService extends MediaBrowserService {
             h.post(() -> {
                 if (mine != request) return; // autre commande entre-temps
                 if (c == null || c.dj >= 0 && empty) {
-                    if (empty) tellEmpty(); else tell(missing, false);
+                    giveUp(empty ? CarLogic.EMPTY_LIBRARY : missing, empty);
                     if (fresh && !player.playing()) {
                         stopAll();
                         getSystemService(NotificationManager.class).cancel(NOTIF_ID);
@@ -366,7 +409,8 @@ public class PlaybackService extends MediaBrowserService {
 
     private void launch(CarCatalog.Choice c) {
         if (c.remote != null) { waitFor(c.remote); return; }
-        if (c.dj < 0 && c.tracks.isEmpty()) { tell(CarLogic.EMPTY_LIST, false); return; }
+        if (c.dj < 0 && c.tracks.isEmpty()) { giveUp(CarLogic.EMPTY_LIST, false); return; }
+        wasPlaying = false;
         am.requestAudioFocus(focus);
         if (c.dj >= 0) player.startDj(c.dj, c.dj == DJ.LIGNEE || c.dj == DJ.PLONGEE ? player.current() : null);
         else player.playList(c.tracks, c.start, c.shuffle);
@@ -376,8 +420,8 @@ public class PlaybackService extends MediaBrowserService {
     /** Liste de serveur pas encore lue : la musique se tait, « chargement » avec son nom, puis elle se lance. */
     private void waitFor(Playlists.Pl pl) {
         final int mine = request;
-        wasPlaying = player.playing();
-        if (wasPlaying) player.toggle();
+        // deuxième attente de suite : l'ancien morceau est déjà coupé, on s'en souvient
+        if (player.playing()) { wasPlaying = true; player.toggle(); }
         waiting = pl;
         lastVersion = -1;
         refresh();
@@ -398,13 +442,13 @@ public class PlaybackService extends MediaBrowserService {
                 waiting = null;
                 lastVersion = -1; // le titre affiché redevient celui du morceau
                 if (fe == null) {
+                    wasPlaying = false;
                     am.requestAudioFocus(focus);
                     player.playList(fl, 0, false);
                     refresh();
                     return;
                 }
-                if (wasPlaying) play();
-                tell(fe, false);
+                giveUp(fe, false);
             });
         }, "spin-car-list").start();
     }
@@ -417,11 +461,16 @@ public class PlaybackService extends MediaBrowserService {
 
     /** En voiture, dans l'état de lecture ; sinon un mot à l'écran du téléphone, s'il est ouvert. */
     private void tell(String message, boolean blocking) {
-        if (car) {
-            carMessage = message;
-            carBlocking = blocking;
-        } else if (MainActivity.visible) player.message = message;
+        if (car) show(message, blocking);
+        else if (MainActivity.visible) player.message = message;
         refresh();
+    }
+
+    private void show(String message, boolean blocking) {
+        carMessage = message;
+        carBlocking = blocking;
+        messageTape = player.engine.tape();
+        messageSince = SystemClock.uptimeMillis();
     }
 
     private void tellEmpty() { tell(CarLogic.EMPTY_LIBRARY, true); }
@@ -436,6 +485,11 @@ public class PlaybackService extends MediaBrowserService {
     private void watchCar() {
         Tape t = player.engine.tape();
         long now = SystemClock.uptimeMillis();
+        if (carMessage != null) {
+            // en pause ou en chargement, il reste : c'est peut-être lui qui explique le silence
+            if (!player.playing() || loading()) messageSince = now;
+            if (!carBlocking && t != messageTape || now - messageSince >= MESSAGE_MS) { carMessage = null; refresh(); }
+        }
         if (waiting != null) {
             if (player.playing()) { begin(); refresh(); } // relancé depuis le téléphone
         } else if (loading()) {
@@ -446,8 +500,8 @@ public class PlaybackService extends MediaBrowserService {
                 loadingSince = now;
             } else if (now - loadingSince >= SLOW_MS) {
                 loadingTape = null;
-                slowTape = t;
                 player.toggle();
+                player.slow = t; // le téléphone propose « Réessayer », et ▶ redemande le flux
                 tell(CarLogic.SLOW, false);
             }
         } else {
@@ -483,7 +537,7 @@ public class PlaybackService extends MediaBrowserService {
             looking = false;
             for (String id : changed) notifyChildrenChanged(id);
             // de la musique vient d'arriver : le message « bibliothèque vide » n'a plus lieu d'être
-            if (!empty && carMessage != null && carBlocking) { carMessage = null; refresh(); }
+            if (!empty && CarLogic.EMPTY_LIBRARY.equals(carMessage)) { carMessage = null; refresh(); }
         });
     }
 
@@ -536,6 +590,7 @@ public class PlaybackService extends MediaBrowserService {
         car = linked;
         begin();
         if (linked) {
+            player.ready(); // une simple liaison ne charge rien : le morceau attend la voiture ou ▶
             // rien ne permet de les corriger en voiture
             player.engine.speed = 1f;
             player.engine.reverse = false;
@@ -600,7 +655,8 @@ public class PlaybackService extends MediaBrowserService {
         return true; // pour être prévenu par onRebind
     }
 
-    private void goForeground() {
+    /** Faux si Android refuse le premier plan. */
+    private boolean goForeground() {
         Notification n = build();
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
@@ -609,12 +665,24 @@ public class PlaybackService extends MediaBrowserService {
         } catch (IllegalStateException e) {
             foreground = false; // Android 12+ : premier plan refusé en arrière-plan
         }
+        return foreground;
+    }
+
+    /** Service ou premier plan refusé : pause plutôt qu'une musique sans notification pour l'arrêter. */
+    private void refused() {
+        begin();
+        pausedByFocus = false;
+        if (player.playing()) player.toggle();
+        am.abandonAudioFocusRequest(focus);
+        show(CarLogic.REFUSED, true); // même sans voiture : l'app qui a demandé la lecture le voit
+        refresh();
     }
 
     private void refresh() {
         AudioEngine e = player.engine;
         boolean playing = e.mode == AudioEngine.PLAY;
         if (playing && lastMode != AudioEngine.PLAY) carMessage = null; // relancé, ici ou depuis le téléphone
+        if (playing) wasPlaying = pausedByFocus = false; // la musique joue : plus rien à reprendre
         lastMode = e.mode;
         int v = player.version;
         if (v != lastVersion) {
@@ -626,7 +694,7 @@ public class PlaybackService extends MediaBrowserService {
                 m.putString(MediaMetadata.METADATA_KEY_TITLE, t.title)
                         .putString(MediaMetadata.METADATA_KEY_ARTIST, t.artist)
                         .putString(MediaMetadata.METADATA_KEY_ALBUM, t.album)
-                        .putLong(MediaMetadata.METADATA_KEY_DURATION, e.length() * 1000L / AudioEngine.SR);
+                        .putLong(MediaMetadata.METADATA_KEY_DURATION, e.tape() == null ? t.durationMs : e.length() * 1000L / AudioEngine.SR);
                 if (player.cover != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, player.cover);
             }
             session.setMetadata(m.build());
@@ -659,12 +727,13 @@ public class PlaybackService extends MediaBrowserService {
             if (!active) return; // seulement lié : ni notification ni premier plan
             // lecture lancée depuis la voiture : démarré pour de bon, sinon il mourrait à la déliaison
             am.requestAudioFocus(focus);
-            start(this);
+            if (!start(this)) { refused(); return; }
         }
         Notification n = build();
-        if (active && !foreground) goForeground();
+        if (active && !foreground) { if (!goForeground()) { refused(); return; } }
         else getSystemService(NotificationManager.class).notify(NOTIF_ID, n);
-        if (!active && foreground) {
+        // coupé un instant (appel, attente) : le premier plan est gardé, Android refuserait de le rendre à la reprise
+        if (!active && !pausedByFocus && !wasPlaying && foreground) {
             // en pause : la notification reste, mais peut être balayée
             stopForeground(STOP_FOREGROUND_DETACH);
             foreground = false;

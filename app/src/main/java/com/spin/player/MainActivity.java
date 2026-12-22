@@ -82,6 +82,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
 
         player = Player.init(this);
+        player.ready();
         engine = player.engine;
         lastSkipped = player.skipped;
         Style.setAccent(this, Style.targetAccent(this, player.coverAccent));
@@ -628,7 +629,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         long now = android.os.SystemClock.uptimeMillis();
         if (!loading || tp != loadingTape) { loadingTape = loading ? tp : null; loadingSince = now; }
         if (!loading && slowDone == tp) slowDone = null;   // les données sont arrivées : un nouveau retard pourra se signaler
-        boolean slow = loading && now - loadingSince >= 15000 && slowDone != tp;
+        boolean slow = loading && now - loadingSince >= 15000 && slowDone != tp
+                || !player.playing() && player.stuck() && tp.error == null;   // voiture reliée : le service a déjà mis en pause
 
         // erreur de la bande en cours (classée par le décodeur), tant que son action n'a pas été faite
         boolean failed = !ended && tp != null && tp.error != null && tp.done && tp != bannerDone;   // la fin de file remplace le bandeau
