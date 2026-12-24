@@ -77,8 +77,9 @@ Demande de l'utilisatrice (2026-12-24) : une version pour les consoles à deux �
 | # | Tâche | Rôle | Statut | Critère de fin | Spec |
 |---|-------|------|--------|----------------|------|
 | 39 | Deux écrans, spec : le vinyle en haut, le tactile en bas, saisie de texte, passage d'un à deux écrans | designer | fait | spec avec critères vérifiables | `docs/design/deux-ecrans.md` |
-| 40 | Deux écrans, code : détection de l'écran du bas, disposition des deux écrans, bibliothèque et feuilles en bas, saisie en haut, réglage | développeur | fait (à tester) | critères de la spec ; un seul écran : rien ne change ; `assembleGithubDebug` passe | `docs/design/deux-ecrans.md` |
-| 41 | Deux écrans, test sur émulateur (1920×1080 + 1240×1080, 369 dpi) et téléphone à un écran, puis README | testeur / développeur | en cours | verdict `validé` ; reste l'essai sur la vraie Thor par l'utilisatrice | — |
+| 40 | Deux écrans, code : détection de l'écran du bas, disposition des deux écrans, bibliothèque et feuilles en bas, saisie en haut, réglage | développeur | fait (validé avec réserves → tâche 42, `docs/tests/deux-ecrans.md`) ; pré-version 4.2 | critères de la spec ; un seul écran : rien ne change ; `assembleGithubDebug` passe | `docs/design/deux-ecrans.md` |
+| 41 | Deux écrans, test sur émulateur (1920×1080 + 1240×1080, 369 dpi) et téléphone à un écran, puis README | testeur / développeur | fait sur émulateur Android 13 ; reste l'essai sur la vraie Thor par l'utilisatrice | verdict `validé` ; reste l'essai sur la vraie Thor par l'utilisatrice | — |
+| 42 | Petits défauts du test : curseur de recherche au début en repassant à un écran, liste qui descend de 4 dp à chaque bascule, liste supprimée encore affichée dans Listes, loupe restée allumée, pastille MP3 sous « Rien en lecture », même icône × pour « Vider » et « Annuler », « Deux écrans » trop bas dans le ⋮, « Appuyez encore sur Retour » affiché en haut | designer (3 derniers) → développeur | à faire, avec les retours de la Thor | bugs 1, 2, 4, 5, 6 du rapport corrigés | `docs/tests/deux-ecrans.md` |
 
 ## Décisions
 
