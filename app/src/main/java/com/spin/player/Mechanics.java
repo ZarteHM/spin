@@ -43,11 +43,11 @@ final class Mechanics {
             dir = s;
         }
         if ((slow++ & 15) == 0 || rubEnv == 0) {
-            double fc = Math.min(4500, 500 + 900 * speed), g = Math.tan(Math.PI * fc / SR);
+            double fc = Math.min(4500, 500 + 1800 * speed), g = Math.tan(Math.PI * fc / SR);
             a1 = (float) (1 / (1 + g * (g + 1 / Q)));
             a2 = (float) (g * a1);
             // même niveau quel que soit le centre : la bande passante s'élargit avec lui
-            rubTarget = (float) (Math.pow(Math.min(1, speed / 3), 0.7) * Math.sqrt(3200 / fc));
+            rubTarget = (float) (Math.pow(Math.min(1, speed / 1.5), 0.7) * Math.sqrt(3200 / fc));
         }
         rubEnv += ((r == 0 ? 0 : rubTarget) - rubEnv) * A_ENV;
         rubTurn *= TURN_DEC;

@@ -79,6 +79,9 @@ public class AudioEngine {
         want = -1;   // tout autre placement annule la position retenue
         seekReq = p;
         pos = p;
+        // disque retenu au doigt : il reste retenu, au nouvel endroit (aim() après seekReq : le fil audio les lit dans l'autre sens)
+        scrubTarget = scrubWant = p;
+        aim(p, clock() - AIM_EARLY);
     }
 
     /**
@@ -107,18 +110,49 @@ public class AudioEngine {
     /** Annule la position retenue (pause). */
     void forgetWant() { want = -1; }
 
-    public void beginScrub() { want = -1; scrubTarget = scrubWant = pos; scrubbing = true; }
+    public void beginScrub() {
+        scrubTarget = scrubWant = pos;
+        aimFrom = aimCount;
+        aim(scrubTarget, clock() - AIM_EARLY);
+        scrubbing = true;
+    }
+
+    // Dernières positions visées et leur heure, lues sans verrou par le fil audio (une seule main écrit).
+    private static final int AIMS = 32;
+    /** Point de départ un peu antidaté : le premier mouvement, déjà vieux de quelques ms à son arrivée, reste une rampe et non un saut. */
+    private static final long AIM_EARLY = 20_000_000L;
+    private final double[] aimPos = new double[AIMS];
+    private final long[] aimNs = new long[AIMS];
+    private volatile int aimCount, aimFrom;
+
+    private void aim(double p, long ns) {
+        int n = aimCount;
+        aimPos[n % AIMS] = p;
+        aimNs[n % AIMS] = n > 0 ? Math.max(ns, aimNs[(n - 1) % AIMS] + 1) : ns;
+        aimCount = n + 1;
+    }
+
+    /** Heure du système (ns), celle des évènements tactiles ; séparée pour les essais hors téléphone. */
+    long clock() { return System.nanoTime(); }
+
     /** Position visée au disque sans la limite de chargement (pour « Pas encore chargé » et la position retenue). */
     public volatile double scrubWant = 0;
-    public void scrubBy(double samples) {
+    /** Fait avancer la position visée de samples trames ; ns : heure du mouvement. */
+    public void scrubBy(double samples, long ns) {
+        if (samples == 0) return;
+        want = -1;   // placé sur l'onde pendant que le disque est retenu, puis tourné : la main décide
         Tape t = tape;
         int lim = t == null ? 0 : t.decoded;
         // en revenant en arrière, on repart de la limite : pas d'excédent à « dérouler »
         double base = samples < 0 ? Math.min(scrubWant, lim) : scrubWant;
         scrubWant = Math.max(0, Math.min(base + samples, t == null ? 0 : t.length()));
         scrubTarget = Math.min(scrubWant, lim);
+        aim(scrubTarget, ns);
     }
+    /** Le morceau jouait quand le disque a été lâché : le plateau tournait dessous, la reprise est franche. */
+    private volatile boolean releasedInPlay;
     public void endScrub() {
+        releasedInPlay = mode == PLAY;
         scrubbing = false;
         Tape t = tape;
         if (t != null && !t.done && scrubWant > scrubTarget) remember(t, scrubWant);
@@ -157,6 +191,21 @@ public class AudioEngine {
         return fp;
     }
 
+    // ---- suivi du doigt (fil audio) ----
+    /** Rappel vers la position visée et lissage de la vitesse : ensemble, un arrêt en 15 ms sans clic. */
+    private static final double FOLLOW = 1 / (0.006 * SR), FOLLOW_S = 1 - Math.exp(-1 / (0.0015 * SR));
+    private static final float GATE = (float) (1 - Math.exp(-1 / (0.001 * SR)));
+    /** Distance parcourue pendant cet arrêt, en trames à ×1. */
+    private static final double STOP = 0.003 * SR;
+    /** Reprise au lâcher : 98 % de la vitesse en 60 ms, quelle que soit la molette Moteur. */
+    private static final double RESUME = 1 - Math.exp(-1 / (0.0153 * SR));
+    /** Mouvements plus espacés que ça : le doigt s'était arrêté. */
+    private static final double AIM_GAP = 25e6;
+    /** Retard de lecture du geste (ns) : juste assez pour relier deux positions du doigt ; ajusté à la cadence de l'écran. */
+    private double aimLag = 24e6;
+    /** Tampon de sortie pendant un geste (trames) ; il grandit si l'appareil ne suit pas. */
+    private int scrubBuf = 1024;
+
     private void outLoop() {
         int minBuf = AudioTrack.getMinBufferSize(SR, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
         AudioTrack at = new AudioTrack.Builder()
@@ -180,6 +229,15 @@ public class AudioEngine {
         Mechanics mech = new Mechanics();
         double rate = 0;
         int silentBlocks = 0;
+        final int fullBuf = at.getBufferSizeInFrames();
+        boolean held = false, quick = false;
+        int quickMode = IDLE, heldBlocks = 0, dry = 0;
+        // geste : position visée (aim) relue dans l'historique du doigt, à une heure lissée (now) car les blocs partent par rafales
+        int from = 0, seen = 0;
+        double aim = 0, aimStep = 0, off = 0, now = 0, late = 0;
+        final double blockNs = 1e9 * N / SR;
+        float gate = 0;
+        double grip = 0;      // 0 : lecture normale, exactement ; 1 : disque en main
         while (running) {
             // à l'arrêt et en silence depuis un moment : on met la sortie en pause et le fil dort
             if (silentBlocks > SR / 3 / N) {
@@ -202,9 +260,11 @@ public class AudioEngine {
             }
             int m = mode;
             double p = pos;
+            boolean scrub = scrubbing;      // avant aimCount, lui-même avant seekReq
+            int aims = aimCount;
             double sr = seekReq;
-            if (!Double.isNaN(sr)) { p = sr; seekReq = Double.NaN; }
-            boolean scrub = scrubbing;
+            boolean jump = !Double.isNaN(sr);
+            if (jump) { p = sr; seekReq = Double.NaN; }
             Tape t = tape;
             int avail = t == null ? 0 : t.decoded;
             boolean done = t != null && t.done;
@@ -223,32 +283,93 @@ public class AudioEngine {
             // diamant relevé : le plateau finit de s'arrêter en silence
             if (vinyl.lifted()) aStop = 0.003;
             boolean starve = false;
+            // butée : la dernière trame lisible (un placement au-delà attend ses données sur place)
+            double lim = Math.max(0, avail - 3);
+            double ahead = clock() - now;
+            if (ahead > 20e6 || ahead < -60e6) now += ahead; else now += ahead * 0.03;
+            now += blockNs;     // heure de la fin de ce bloc
+            if (scrub) {
+                if (!held || jump) {
+                    from = jump ? aims : aimFrom;
+                    aim = jump ? sr : aimPos[from % AIMS];
+                    // le disque s'arrête un peu après l'endroit où le doigt l'a pris, sans revenir en arrière
+                    off = jump ? 0 : Math.max(-SR * 0.05, Math.min(SR * 0.05, p + rate * STOP - aim));
+                    seen = aims;
+                }
+                int last = aims - 1;
+                if (aims != seen) {
+                    // retard qu'il aurait fallu pour ne pas attendre ce mouvement
+                    int b = seen - 1;
+                    if (b >= from && aims - b < AIMS && aimNs[(b + 1) % AIMS] - aimNs[b % AIMS] < AIM_GAP)
+                        aimLag = Math.min(45e6, late + 1e6 > aimLag ? aimLag + (late + 1e6 - aimLag) * 0.5 : Math.max(4e6, aimLag - 2e4));
+                    seen = aims;
+                }
+                if (last >= from) late = now - aimNs[last % AIMS];
+                // position du doigt à cette heure, entre les deux mouvements qui l'encadrent
+                double when = now - aimLag, to = aim;
+                int i = last;
+                while (i >= from && last - i < AIMS - 4 && aimNs[i % AIMS] > when) i--;
+                if (i >= from) {
+                    to = aimPos[i % AIMS];
+                    if (i < last) {
+                        long t1 = aimNs[(i + 1) % AIMS];
+                        double t0 = Math.max(aimNs[i % AIMS], t1 - AIM_GAP);
+                        if (when > t0) to += (aimPos[(i + 1) % AIMS] - to) * (when - t0) / (t1 - t0);
+                    }
+                }
+                if (to > avail) lim = to; else if (to > lim) to = lim;
+                aimStep = (to - aim) / N;
+                if (!held) { at.setBufferSizeInFrames(Math.min(scrubBuf, fullBuf)); heldBlocks = 0; }
+                else if (scrubBuf < fullBuf && (++heldBlocks & 7) == 0) {
+                    // la sortie manque de son pendant le geste : tampon plus grand (les premiers blocs ne comptent pas)
+                    int u = at.getUnderrunCount();
+                    if (heldBlocks > 16 && u > dry) { scrubBuf = Math.min(fullBuf, scrubBuf + 512); at.setBufferSizeInFrames(scrubBuf); }
+                    dry = u;
+                }
+            } else if (held) {
+                at.setBufferSizeInFrames(fullBuf);
+                quick = releasedInPlay == (m == PLAY);
+                quickMode = m;
+            }
+            held = scrub;
+            if (quick && (scrub || m != quickMode || Math.abs(rate - (m == PLAY ? reverse ? -speed : speed : 0)) < 0.001)) quick = false;
             for (int k = 0; k < N; k++) {
                 fr[0] = 0; fr[1] = 0;
                 double target, smooth;
                 if (scrub) {
-                    double gap = scrubTarget - p;
-                    target = Math.max(-16, Math.min(16, gap / (SR * 0.035)));
-                    smooth = 0.01;
+                    double v = aimStep;
+                    aim += v;
+                    off -= off * Math.abs(rate) * (4.0 / SR);     // l'écart de l'arrêt se résorbe en tournant
+                    double goal = aim + off;
+                    if (goal < 0) { goal = 0; v = 0; } else if (goal > lim) { goal = lim; v = 0; }
+                    target = Math.max(-16, Math.min(16, v + (goal - p) * FOLLOW));
+                    // le disque ralentit juste avant la butée au lieu de la heurter (pas de clic)
+                    target = Math.max(-p * FOLLOW, Math.min((lim - p) * FOLLOW, target));
+                    smooth = FOLLOW_S;
+                    if (grip < 1) grip = Math.min(1, grip + 1 / (0.002 * SR));
                 } else if (m == PLAY) {
                     target = reverse ? -speed : speed;
-                    smooth = Math.abs(rate) < Math.abs(target) ? aStart : 0.003;
+                    smooth = quick ? RESUME : Math.abs(rate) < Math.abs(target) ? aStart : 0.003;
                 } else {
                     target = 0;
-                    smooth = aStop;
+                    smooth = quick ? FOLLOW_S : aStop;
                 }
+                if (!scrub && grip > 0) grip = Math.max(0, grip - 1 / (0.04 * SR));
                 rate += (target - rate) * smooth;
                 double mod = fx.rateMod(fp);
                 if (disc) mod += vinyl.warp();
                 double step = 0;        // avance réelle de la tête
-                float moving = (float) Math.min(1.0, Math.abs(rate) * 3.0);
-                if (t != null && Math.abs(rate) > 1e-5) {
+                float moving = (float) Math.min(1.0, Math.abs(rate) * (3.0 + 5.0 * grip));   // au doigt, on entend plus lent
+                if (grip > 0) moving = gate += (moving - gate) * GATE; else gate = moving;   // départ brusque : pas de clic
+                // au doigt, la vitesse passe par zéro à chaque changement de sens alors que le son n'est pas éteint : pas de trou
+                if (t != null && (Math.abs(rate) > 1e-5 || grip > 0 && moving > 1e-5f)) {
                     if (!done && rate > 0 && p + 2 >= avail) {
                         starve = true;                  // le flux n'a pas encore livré la suite
                     } else {
                         // geste très rapide : la musique baisse au lieu de siffler
                         float gain = Math.abs(rate) > 8 ? (float) (vol * moving * 8 / Math.abs(rate)) : vol * moving;
-                        t.mixInto(p, gain, gain, fr);
+                        if (grip > 0 && Math.abs(rate) > 1) t.mixWide(p, 1 + (Math.abs(rate) - 1) * grip, gain, gain, fr);
+                        else t.mixInto(p, gain, gain, fr);
                         step = scrub ? rate : rate * mod;
                         p += step;
                         if (p < 0) {
@@ -258,6 +379,7 @@ public class AudioEngine {
                             // lecture à l'envers arrivée au début : pause propre (bouton et notification à jour)
                             if (m == PLAY && !scrub && reverse) { mode = m = IDLE; hitStart = true; }
                         }
+                        if (scrub && p > lim) { p = lim; step = 0; }
                         if (done && p >= avail) {
                             if (m == PLAY && !scrub && !reverse) {
                                 Tape n = next;

@@ -24,6 +24,8 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 
 - **Le vinyle** tourne calmement avec le morceau (un tour en 3,6 secondes), la pochette de l'album en étiquette.
   Faites-le tourner au doigt pour avancer ou reculer, avec de l'élan : lancé, il continue puis ralentit. Toucher le disque : lecture / pause.
+  **Scratcher** : posez le doigt, le disque s'arrête ; frottez d'avant en arrière, lâchez, la musique repart.
+  Préférez le haut-parleur ou un casque filaire : le Bluetooth ajoute du retard.
   Rendu entièrement dessiné par l'app (aucune image tierce) : sillons, plages entre les morceaux, reflets fixes
   qui ne tournent pas avec le disque.
 - **Un vinyle par album** : menu ⋮ › Vinyle › « Cet album seulement », ou appui long sur un album dans

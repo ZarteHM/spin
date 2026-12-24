@@ -92,6 +92,27 @@ final class Tape {
         out[1] += R / 32768f * gr;
     }
 
+    /**
+     * Comme mixInto, mais moyenne les trames sur la largeur w (1 à 7 trames, 8 lectures au plus) autour de p :
+     * un geste rapide saute des trames, les ignorer ferait siffler les aigus. À w = 1, c'est l'interpolation de mixInto.
+     */
+    void mixWide(double p, double w, float gl, float gr, float[] out) {
+        int l = decoded;
+        if (p < 0 || p >= l) return;
+        w = Math.max(1, Math.min(7, w));
+        double a = p - w / 2 + 0.5, b = a + w;
+        ShortBuffer s = buf;
+        double L = 0, R = 0;
+        for (int i = (int) Math.floor(a); i < b; i++) {
+            double part = Math.min(i + 1, b) - Math.max(i, a);
+            int j = Math.max(0, Math.min(l - 1, i));
+            L += s.get(2 * j) * part;
+            R += s.get(2 * j + 1) * part;
+        }
+        out[0] += (float) (L / w / 32768) * gl;
+        out[1] += (float) (R / w / 32768) * gr;
+    }
+
     /** Longueur à afficher : réelle une fois décodé, sinon la longueur prévue. */
     int length() {
         int d = decoded;

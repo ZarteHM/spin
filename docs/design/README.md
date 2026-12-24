@@ -23,6 +23,7 @@ Une spec par écran ou fonctionnalité, écrite par le sous-agent designer : `<n
 | `android-auto.md` | 32, 33, 34 | parcourir et piloter Spin depuis la voiture (Android Auto) : arborescence, actions, voix, messages |
 | `son-vinyle.md` | 37, 38 | bruits de vraie platine gravés dans le sillon, doigt sur le disque, préréglages vinyle, rotation affichée à 100°/s |
 | `deux-ecrans.md` | 39 à 43 | consoles à deux écrans (AYN Thor) : vinyle et infos en haut, commandes et bibliothèque en bas, saisie en haut |
+| `scratch.md` | 45 | scratcher au doigt : disque retenu, va-et-vient ou recherche, son du geste (complète `lecteur-scrub.md` et `son-vinyle.md` §4) |
 
 ## Éléments communs (définis une fois, réutilisés)
 

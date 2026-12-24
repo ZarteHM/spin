@@ -594,7 +594,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
 
     /** Mène à leur terme les animations en cours avant de déplacer les vues. */
     private void settle() {
-        disc.stopSpin();
+        disc.letGo();
         quitView.removeCallbacks(quitOff);
         quitView.setTag(null);
         for (View v : new View[]{library, scrim, fxSheet, infoBlock, nextRow, nextText, endRow, stateView, quitView}) {

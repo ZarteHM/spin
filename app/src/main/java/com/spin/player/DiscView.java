@@ -11,6 +11,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SweepGradient;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.HapticFeedbackConstants;
@@ -21,10 +22,11 @@ import android.view.animation.DecelerateInterpolator;
 /**
  * Le disque : la pochette tourne comme l'étiquette d'un vinyle (16 tours ⅔) au centre d'un
  * disque gravé, dans un cadran dont l'arc montre l'avancement. On le fait tourner au doigt
- * pour avancer ou reculer, avec de l'élan ; un simple toucher met en pause ou relance.
+ * pour avancer ou reculer, avec de l'élan ; retenu et frotté d'avant en arrière, il scratche ;
+ * un simple toucher met en pause ou relance.
  */
 public class DiscView extends View {
-    /** Rotation du disque, à l'écran comme sous le doigt : 100° par seconde de musique (16 tours ⅔ par minute). */
+    /** Rotation du disque en lecture : 100° par seconde de musique (16 tours ⅔ par minute). Au doigt : voir Course. */
     private static final double RAD_PER_SEC = Math.toRadians(100);
     private static final double DECAY_S = 0.9;
     private static final double MAX_VEL = 10 * RAD_PER_SEC;
@@ -40,10 +42,20 @@ public class DiscView extends View {
     private final Drawable note;
 
     private float lastAngle, downX, downY;
-    private long downAt;
     private boolean moved;
     private double tickAccum, velocity;
-    private long lastMoveNs, lastFrameNs;
+    /** Doigt suivi (le premier posé), -1 si aucun. */
+    private int finger = -1;
+    /** Disque pris : il s'arrête sous le doigt et le suit. */
+    private boolean held;
+    private final Course course = new Course();
+    /** Rotation due au geste, pas encore dessinée. */
+    private double turn;
+    /** Vitesse du doigt : rotation et heure (ms) depuis la dernière mesure. */
+    private double velTurn;
+    private long downAt, lastMoveAt, lastFrameNs;
+    private static final int HOLD_MS = 120, TAP_MS = 450;
+    private final Runnable hold = this::grab;
     private boolean flinging, touching;
     private float touchGlow;
 
@@ -57,6 +69,8 @@ public class DiscView extends View {
     private static final android.view.animation.AccelerateDecelerateInterpolator PULSE = new android.view.animation.AccelerateDecelerateInterpolator();
     /** Bulle à l'écran (y compris pendant sa disparition) ; au-dessus du centre (doigt posé en bas). */
     private boolean bubOn, bubAbove, bubHours;
+    /** La bulle suit le geste en cours (grand tour ou élan) ; sinon elle reste cachée ou finit de disparaître. */
+    private boolean bubLive;
     private long bubShownAt, bubIdleAt;
     private double bubAnchor, bubTarget;
     private float bubSize1, bubSize2, bubW, bubWH;
@@ -75,15 +89,15 @@ public class DiscView extends View {
             lastFrameNs = now;
             velocity *= Math.exp(-dt / DECAY_S);
             double motor = engine.mode == AudioEngine.PLAY ? (engine.reverse ? -engine.speed : engine.speed) : 0;
-            double total = Math.max(-11, Math.min(11, velocity / RAD_PER_SEC + motor));
-            double moved = total * AudioEngine.SR * dt;
+            double lim = 11 * dt;
+            double moved = Math.max(-lim, Math.min(lim, course.add(Math.toDegrees(velocity * dt)) + motor * dt)) * AudioEngine.SR;
             double before = engine.scrubTarget;
-            engine.scrubBy(moved);
+            advance(moved, (velocity + motor * RAD_PER_SEC) * dt, now);
             tick(velocity * dt);
             boolean hitEdge = engine.scrubTarget == before && Math.abs(moved) > 1e-3;
             if (Math.abs(velocity) < MIN_VEL || hitEdge || !engine.hasTape()) {
                 stopFling();
-                engine.endScrub();
+                release();
             } else postOnAnimation(this);
         }
     };
@@ -92,6 +106,8 @@ public class DiscView extends View {
         super(c);
         engine = e;
         this.onTap = onTap;
+        setClickable(true);       // annoncé touchable par TalkBack
+        setFocusable(false);      // mais pas d'arrêt de plus à la croix directionnelle
         d = c.getResources().getDisplayMetrics().density;
         note = c.getDrawable(R.drawable.ic_music).mutate();
         arc.setStyle(Paint.Style.STROKE);
@@ -103,11 +119,74 @@ public class DiscView extends View {
         bubT2.setTypeface(Style.medium());
         bubT2.setFontFeatureSettings("tnum");
         bubT2.setTextAlign(Paint.Align.CENTER);
-        setContentDescription("Disque : tournez pour avancer ou reculer, touchez pour lecture ou pause");
+        setContentDescription("Disque : touchez pour lecture ou pause, tournez pour avancer ou reculer, faites des va-et-vient pour scratcher");
     }
 
+    /** Lecture ou pause : toucher simple, ou double-toucher de TalkBack. */
+    @Override public boolean performClick() {
+        super.performClick();
+        if (onTap != null) onTap.run();
+        return true;
+    }
+
+    /** Arrête l'élan. Un disque retenu au doigt le reste (morceau suivant pendant un scratch). */
     public void stopSpin() {
-        if (flinging) { stopFling(); engine.endScrub(); }
+        if (flinging) { stopFling(); release(); }
+    }
+
+    /** Lâche le disque, sans élan ni toucher : geste interrompu, disque caché ou déplacé, application quittée. */
+    public void letGo() {
+        finger = -1;
+        touching = false;
+        removeCallbacks(hold);
+        boolean was = held || flinging;
+        stopFling();
+        if (was) release();
+        invalidate();
+    }
+
+    @Override protected void onDetachedFromWindow() { letGo(); super.onDetachedFromWindow(); }
+
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        if (!visible) letGo();
+    }
+
+    /** Le doigt prend le disque : il s'arrête dessous. */
+    private void grab() {
+        removeCallbacks(hold);
+        if (held || !engine.hasTape()) return;
+        held = true;
+        engine.beginScrub();
+        invalidate();
+    }
+
+    /** Fin du geste : la lecture reprend, et le disque tourne à partir d'où il est. */
+    private void release() {
+        held = false;
+        bubLive = false;
+        engine.endScrub();
+        lastPos = engine.pos;
+    }
+
+    /** Avance la musique (trames) et le disque (radians) ; contre une limite, il bute et glisse sous le doigt. */
+    private void advance(double samples, double da, long ns) {
+        double before = engine.scrubTarget;
+        engine.scrubBy(samples, ns);
+        double part = samples == 0 ? 1 : (engine.scrubTarget - before) / samples;
+        turn += da * Math.max(0, Math.min(1, part));
+    }
+
+    private void showBubble(float y) {
+        if (bubLive) return;
+        bubLive = true;
+        bubD = Long.MIN_VALUE;
+        long now = SystemClock.uptimeMillis();
+        // encore à l'écran (elle disparaissait) : elle revient tout de suite
+        bubShownAt = bubOn ? now - 120 : now;
+        if (!bubOn) bubAbove = y >= getHeight() / 2f;   // dans la moitié opposée au doigt
+        bubIdleAt = now;
+        bubOn = true;
     }
 
     private void stopFling() {
@@ -789,8 +868,11 @@ public class DiscView extends View {
         // rotation continue : on additionne les avancées, pour ne pas sursauter au changement de morceau
         Tape tp = engine.tape();
         double dpos = pos - lastPos;
-        rotDelta = 0;
-        if (tp == lastTape && (scrub || flinging || Math.abs(dpos) < AudioEngine.SR * 0.5)) { rotDelta = dpos / AudioEngine.SR * RAD_PER_SEC; rot += rotDelta; }
+        // pendant un geste, il suit l'angle du doigt et non la position lue
+        rotDelta = turn;
+        turn = 0;
+        if (!held && !flinging && tp == lastTape && Math.abs(dpos) < AudioEngine.SR * 0.5) rotDelta += dpos / AudioEngine.SR * RAD_PER_SEC;
+        rot += rotDelta;
         lastTape = tp;
         lastPos = pos;
         rot %= Math.PI * 2;
@@ -993,8 +1075,8 @@ public class DiscView extends View {
             bubW = Math.max(bubT1.measureText(BUB_WIDE), edge) + 28 * d;
             bubWH = Math.max(bubT1.measureText(BUB_WIDE_H), edge) + 28 * d;
         }
-        if (touching || flinging) {
-            // doigt posé ou élan : la bulle reste pleine et suit la position visée
+        if (bubLive) {
+            // grand tour ou élan : la bulle reste pleine et suit la position visée
             bubIdleAt = now;
             bubTarget = engine.scrubbing ? engine.scrubTarget : engine.pos;
             Tape t = engine.tape();
@@ -1019,8 +1101,9 @@ public class DiscView extends View {
             }
         }
         long idle = now - bubIdleAt;
-        if (idle >= 800) { bubOn = false; return; }
-        float in = bubEase.getInterpolation(Math.min(1f, (now - bubShownAt) / 120f));
+        boolean anim = android.animation.ValueAnimator.areAnimatorsEnabled();   // animations réduites : ni fondu ni échelle
+        if (idle >= (anim ? 800 : 600)) { bubOn = false; return; }
+        float in = !anim ? 1f : bubEase.getInterpolation(Math.min(1f, (now - bubShownAt) / 120f));
         float a = in * (idle <= 600 ? 1f : 1f - (idle - 600) / 200f);
         float sc = 0.92f + 0.08f * in;
 
@@ -1048,8 +1131,10 @@ public class DiscView extends View {
     /** Rayon du cadran dessiné (l'arc d'avancement est à 99,5 % de ce rayon). */
     private float dialRadius() { return Math.min(getWidth(), getHeight()) / 2f - 20 * d; }
 
-    private float angleOf(MotionEvent e) {
-        return (float) Math.atan2(e.getY() - getHeight() / 2f, e.getX() - getWidth() / 2f);
+    /** Angle du doigt autour de l'axe ; NaN tout près de l'axe, où il est instable. */
+    private float angleOf(float x, float y) {
+        float dx = x - getWidth() / 2f, dy = y - getHeight() / 2f;
+        return dx * dx + dy * dy < 400 * d * d ? Float.NaN : (float) Math.atan2(dy, dx);
     }
 
     @Override
@@ -1060,70 +1145,92 @@ public class DiscView extends View {
                 // prise limitée au disque dessiné + 8 dp : à côté, le toucher passe (geste Retour du bord)
                 float R = dialRadius() + 8 * d;
                 if (R <= 8 * d || dx * dx + dy * dy > R * R) return false;
-                lastAngle = angleOf(e);
+                finger = e.getPointerId(0);
                 downX = e.getX(); downY = e.getY();
-                downAt = System.currentTimeMillis();
+                lastAngle = angleOf(downX, downY);
                 moved = false;
                 tickAccum = 0;
-                velocity = 0;
-                lastMoveNs = System.nanoTime();
-                // bulle : dans la moitié opposée au doigt, écart compté depuis la pose
-                bubAbove = e.getY() >= getHeight() / 2f;
-                bubAnchor = engine.scrubbing ? engine.scrubTarget : engine.pos;
-                bubD = Long.MIN_VALUE;
-                // doigt reposé pendant la disparition : la bulle revient tout de suite
-                if (bubOn) bubShownAt = SystemClock.uptimeMillis() - 120;
+                velocity = velTurn = 0;
+                course.reset();
+                downAt = lastMoveAt = e.getEventTime();
+                bubLive = false;
+                bubAnchor = engine.scrubbing ? engine.scrubTarget : engine.pos;   // l'écart compte depuis la pose
                 // attraper un disque lancé : il s'arrête sous le doigt (ce n'est pas un toucher)
-                if (flinging) { stopFling(); moved = true; }
+                if (flinging) { stopFling(); held = moved = true; }
+                else postDelayed(hold, HOLD_MS);
                 touching = true;
+                requestUnbufferedDispatch(e);   // le doigt sans attendre l'image suivante : moins de retard au son
                 getParent().requestDisallowInterceptTouchEvent(true);
                 invalidate();
                 return true;
             }
             case MotionEvent.ACTION_MOVE: {
-                if (!moved && Math.hypot(e.getX() - downX, e.getY() - downY) > 8 * d) moved = true;
-                if (!engine.hasTape()) return true;
-                if (moved && !engine.scrubbing) engine.beginScrub();
-                if (moved && !bubOn) { bubOn = true; bubShownAt = bubIdleAt = SystemClock.uptimeMillis(); }
-                float a = angleOf(e);
-                double da = a - lastAngle;
+                int i = finger < 0 ? -1 : e.findPointerIndex(finger);
+                if (i < 0) return true;
+                float x = e.getX(i), y = e.getY(i);
+                double far = Math.hypot(x - downX, y - downY);
+                if (far > 8 * d) moved = true;
+                if (!held) {
+                    if (far < 3 * d) return true;
+                    grab();
+                    if (!held) return true;   // rien de chargé : seul le toucher simple agit
+                }
+                float a = angleOf(x, y);
+                double da = Float.isNaN(a) || Float.isNaN(lastAngle) ? 0 : a - lastAngle;
                 if (da > Math.PI) da -= 2 * Math.PI;
                 if (da < -Math.PI) da += 2 * Math.PI;
                 lastAngle = a;
-                long now = System.nanoTime();
-                double dt = (now - lastMoveNs) / 1e9;
-                lastMoveNs = now;
-                if (dt > 1e-4) velocity = velocity * 0.6 + (da / dt) * 0.4;
-                if (moved) {
-                    engine.scrubBy(da / RAD_PER_SEC * AudioEngine.SR);
-                    tick(da);
+                velTurn += da;
+                long dt = e.getEventTime() - lastMoveAt;
+                if (dt > 0) {
+                    velocity += (velTurn / dt * 1000 - velocity) * (1 - Math.exp(-dt / 32.0));
+                    velTurn = 0;
+                    lastMoveAt = e.getEventTime();
                 }
-                return true;
-            }
-            case MotionEvent.ACTION_UP: {
-                touching = false;
-                if (!moved && System.currentTimeMillis() - downAt < 350) {
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                    if (onTap != null) onTap.run();
-                    return true;
-                }
-                double idle = (System.nanoTime() - lastMoveNs) / 1e9;
-                if (idle > 0.06) velocity = 0;
-                velocity = Math.max(-MAX_VEL, Math.min(MAX_VEL, velocity));
-                if (Math.abs(velocity) > 2.0 && engine.hasTape()) {
-                    flinging = true;
-                    lastFrameNs = System.nanoTime();
-                    postOnAnimation(flingStep);
-                } else engine.endScrub();
+                if (da == 0) return true;
+                course.slide(da * Math.hypot(x - getWidth() / 2f, y - getHeight() / 2f) / d);
+                long ns = Build.VERSION.SDK_INT >= 34 ? e.getEventTimeNanos() : e.getEventTime() * 1_000_000L;
+                advance(course.add(Math.toDegrees(da)) * AudioEngine.SR, da, ns);
+                // un scratch reste nu : bulle et crans seulement quand on cherche un endroit
+                if (course.angle > Course.SCRATCH) { showBubble(y); tick(da); }
                 invalidate();
                 return true;
             }
+            case MotionEvent.ACTION_POINTER_UP:
+                if (e.getPointerId(e.getActionIndex()) == finger) lift(e);
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (finger >= 0) lift(e);
+                return true;
             case MotionEvent.ACTION_CANCEL:
-                touching = false;
-                stopFling();
-                engine.endScrub();
+                letGo();
                 return true;
         }
         return super.onTouchEvent(e);
+    }
+
+    /** Le doigt suivi se lève : toucher simple, élan, ou reprise de la lecture. */
+    private void lift(MotionEvent e) {
+        float y = e.getY(e.getActionIndex());
+        finger = -1;
+        touching = false;
+        removeCallbacks(hold);
+        invalidate();
+        if (!moved && !course.rocked && e.getEventTime() - downAt < TAP_MS) {
+            if (held) release();
+            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            performClick();
+            return;
+        }
+        if (!held) return;
+        if (e.getEventTime() - lastMoveAt > 60) velocity = 0;
+        velocity = Math.max(-MAX_VEL, Math.min(MAX_VEL, velocity));
+        if (!course.turned && course.angle >= 60 && velocity * course.dir > 2 && engine.hasTape()) {
+            held = false;
+            flinging = true;
+            showBubble(y);
+            lastFrameNs = System.nanoTime();
+            postOnAnimation(flingStep);
+        } else release();
     }
 }

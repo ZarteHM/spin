@@ -2,6 +2,7 @@
 
 Tâche 5 du plan. Source : audit lecteur E3 (et B4 pour la limite de chargement).
 Dépend de `lecteur-contraste.md` (`Style.accentInk`).
+**Tâche 45** : le moment où la bulle apparaît et les crans haptiques suivent désormais `scratch.md` §4.
 
 ## Objectif
 
