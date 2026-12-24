@@ -119,3 +119,4 @@ Demande de l'utilisatrice (2026-12-24) : une version pour les consoles à deux �
 - 2026-12-24 (tâche 46) : l'utilisatrice demande les paroles synchronisées. Recherche en ligne par LRCLIB (gratuit, sans clé ni compte), coupée tant que l'utilisatrice n'a pas dit oui une fois, réglage pour l'arrêter ; n'envoie que titre, artiste, album et durée.
 - 2026-12-24 (tâches 44 et 46) : l'utilisatrice demande que la place dans Albums soit corrigée dans la 4.4 (premier point de la tâche 44 ; les deux autres restent à faire), et que la 4.4 parte en pré-version dès que le test est bon.
 - 2026-12-24 (tâche 46) : v4.4 publiée en pré-version à la demande de l'utilisatrice ; elle remplace la 4.3 pour l'essai sur la Thor.
+- 2026-12-24 (tâches 41 à 46) : l'utilisatrice répond que la 4.4 marche et demande la version finale. v4.4 passée en version complète (`releases/latest`) ; la mise à jour intégrée la propose depuis la 4.1. Paroles Jellyfin et Plex toujours non vérifiées.
