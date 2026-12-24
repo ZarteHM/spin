@@ -22,7 +22,7 @@ Une spec par écran ou fonctionnalité, écrite par le sous-agent designer : `<n
 | `listes-serveurs.md` | 30 | listes Jellyfin / Plex présentées comme des listes Spin (lecture seule) |
 | `android-auto.md` | 32, 33, 34 | parcourir et piloter Spin depuis la voiture (Android Auto) : arborescence, actions, voix, messages |
 | `son-vinyle.md` | 37, 38 | bruits de vraie platine gravés dans le sillon, doigt sur le disque, préréglages vinyle, rotation affichée à 100°/s |
-| `deux-ecrans.md` | 39, 40, 41 | consoles à deux écrans (AYN Thor) : vinyle en haut, commandes et bibliothèque en bas, saisie en haut |
+| `deux-ecrans.md` | 39 à 43 | consoles à deux écrans (AYN Thor) : vinyle et infos en haut, commandes et bibliothèque en bas, saisie en haut |
 
 ## Éléments communs (définis une fois, réutilisés)
 

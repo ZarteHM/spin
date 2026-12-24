@@ -727,6 +727,7 @@ public class DiscView extends View {
         float half = R + 14 * d, rad = 34 * d;
         rf.set(cx - half, cy - half, cx + half, cy + half);
         p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF000000);   // plaque refaite à une autre taille : le pinceau garde l'opacité du dernier dessin
         // ombre douce sous la plaque
         p.setShader(new RadialGradient(cx, cy + 16 * d, half * 1.25f, new int[]{0x40000000, 0x26000000, 0}, new float[]{0f, 0.75f, 1f}, Shader.TileMode.CLAMP));
         c.drawCircle(cx, cy + 16 * d, half * 1.25f, p);

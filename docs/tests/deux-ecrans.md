@@ -85,3 +85,59 @@ voient sur le vrai disque ; la confirmation arrive près des pouces.
 4. Toucher le disque, puis un bouton du bas, puis Retour : il agit sur Spin, l'écran du bas ne se vide pas.
 5. Accueil puis retour dans Spin ; veille puis réveil, musique en cours : pas de coupure, même page.
 6. Dix minutes en main : pouces, lisibilité, chaleur et batterie.
+
+# Contre-test 4.2.1 (tâches 42 et 43)
+
+**Verdict : validé avec réserves. Rien trouvé qui empêche de publier la pré-version.**
+Les réserves : un défaut ancien de défilement à un écran (ci-dessous) et la liste « Non vérifié ».
+
+Testé le 2026-12-24 sur l'APK release 4.2.1 minifiée, émulateur Android 13, 12 morceaux locaux
+(titre très long, fichiers sans étiquettes ni pochette, pochettes blanche, noire et bleue).
+
+## Vérifié
+
+| Sujet | Résultat |
+|---|---|
+| Un écran : lecteur, albums, recherche, résultat, file, « Vider ? », créer puis supprimer une liste depuis sa page | correct |
+| Un écran avant et après un aller-retour à deux | même disposition (seul écart mesuré : quelques pixels dans l'icône du bouton lecture) |
+| 12 « Suivant » puis 11 « Précédent » d'affilée ; suite rapide de 9 ; 12 en aléatoire ; 10 avec un DJ | les infos du haut finissent sur le même morceau que le bas, bloc entier |
+| Fin de file ; écran retiré et remis juste après un changement de morceau, plusieurs fois | infos justes, rien d'à moitié effacé |
+| Titre très long, fichier sans étiquettes ni pochette, « Rien en lecture » | conforme au §3 |
+| Champ de recherche ouvert : infos cachées, puis revenues | correct |
+| Premier Retour : message sur l'écran du bas, pas de toast ; « Deux écrans » visible sans défiler ; « Vider » et « Annuler » ont deux icônes | correct |
+| Défilement à deux écrans : retour d'une page, bascule, 3 allers-retours de suite | même place, la dérive de 4 dp a disparu |
+| File défilée pendant 3 changements de morceau, à deux puis à un écran | même place |
+| Morceau changé en veille, puis en arrière-plan, puis écran retiré en arrière-plan | infos et disque justes au retour, la musique continue |
+
+Corrigés, vus à l'écran : liste supprimée qui restait affichée, loupe restée allumée, pastille de qualité après « Vider »,
+dérive du défilement. Curseur de recherche : corrigé dans le code, non rejoué.
+
+## Bug
+
+1. **Gênant, déjà en 4.1 : à un écran, Retour depuis un album ramène Albums tout en haut.**
+   Albums, défiler, ouvrir un album d'un seul morceau, Retour. Attendu : la même place. Obtenu : le haut de la grille,
+   à chaque essai regardé. Même résultat avec les APK 4.1 et pré-4.2 : ce n'est pas une régression, mais avec des
+   milliers d'albums on perd sa place. À deux écrans, la place est gardée. Seule différence trouvée :
+   `LibraryPanel.render()` ne refait `list.setAdapter(adapter)` que si `two` ; le faire dans les deux modes est une piste,
+   non essayée. Probablement la même famille que le défaut 3 du premier rapport.
+
+## Vu, mais pas des bugs de Spin
+
+- `FATAL` de System UI et du lanceur Android quand le second écran simulé est retiré.
+- **« Spin ne répond pas » (ANR) en veille** : provoqué par une touche injectée appareil endormi, sur un émulateur sans
+  écran de verrouillage. Pareil à un écran, et l'app Réglages est tuée de la même façon. Le changement de morceau par la
+  session média, lui, marche en veille.
+
+## Ergonomie
+
+- Un nom de fichier sans espace est coupé en plein mot dans le grand titre (« f_enregistrement_20 / 24 »). Mineur.
+  Proposition : essayer 28 sp avant de couper un mot.
+- Avec un DJ et 12 morceaux seulement, la file finit par s'arrêter alors que la pastille DJ reste. À revoir avec une
+  grande bibliothèque ; non comparé à la 4.1.
+
+## Non vérifié
+
+- Police à 200 %, mesures en dp, contrastes sur pochettes claires (critères 2 à 5 et 19), bandeau d'erreur, HI-RES.
+- Jellyfin et Plex (source, ↓ hors ligne), rescan des dossiers pendant un défilement.
+- Android 8 et 16, fluidité des fondus, TalkBack.
+- Sur la Thor : taille des infos à distance normale, et une touche de la console pressée pendant la veille.

@@ -124,8 +124,9 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 
 Sur une console à deux écrans (AYN Thor et cousines), Spin s'étale tout seul :
 
-- **En haut**, le vinyle et son fond, rien d'autre. **En bas**, tout ce qui se touche : titre, onde, lecture,
-  bibliothèque, menus. Le disque continue de tourner pendant que vous fouillez vos albums.
+- **En haut**, le vinyle à gauche et les infos à droite : titre, artiste, album, qualité du fichier, source et
+  morceau suivant, écrits en grand. **En bas**, tout ce qui se touche : titre, onde, lecture, bibliothèque, menus.
+  Le disque continue de tourner pendant que vous fouillez vos albums.
 - Pour chercher ou nommer une liste, le clavier s'ouvre en haut et les résultats restent en bas.
 - L'écran du bas disparaît ? Spin revient à un seul écran, sans couper la musique ni perdre votre page.
 - Menu ⋮ › **Deux écrans** pour l'activer ou le couper. La ligne n'apparaît que si un second écran a la taille

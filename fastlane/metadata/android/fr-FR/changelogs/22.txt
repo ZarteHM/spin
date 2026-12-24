@@ -1,0 +1,1 @@
+Deux écrans : l'écran du haut montre maintenant le vinyle à gauche et les infos du morceau à droite : titre, artiste, album, qualité, source et morceau suivant. En bas, les commandes sont plus aérées et « Deux écrans » est plus facile à trouver dans le menu ⋮. Petites corrections dans la recherche, les listes et la file d'attente.

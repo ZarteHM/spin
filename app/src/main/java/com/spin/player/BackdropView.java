@@ -70,8 +70,17 @@ public class BackdropView extends View {
 
     void setInsetTop(int t) { if (t != insetTop) { insetTop = t; invalidate(); } }
 
-    /** Deux écrans : aucun texte sur le fond, donc ni voile du haut ni voile du milieu. */
+    /** Deux écrans : ni voile du haut ni voile du milieu ; un voile à droite, derrière les infos du morceau. */
     private boolean bare;
+    /** Bord droit du carré du disque (px) : le voile de droite y est complet ; 0 : pas d'infos, pas de voile. */
+    private int sideAt;
+    private final Paint sideVeil = new Paint();
+    private int sideW = -1, sideX = -1;
+    /** Sans pochette, les lumières suivent l'accent : leur luminance, recalculée quand il change. */
+    private int plainAccent;
+    private double plainL = -1;
+
+    void setSide(int x) { if (x != sideAt) { sideAt = x; invalidate(); } }
 
     void setBare(boolean on) { if (on != bare) { bare = on; veilMode = -1; sizeLow(getWidth(), getHeight()); invalidate(); } }
 
@@ -215,7 +224,11 @@ public class BackdropView extends View {
 
     /** Voile du haut : palier jusqu'au bas de la barre (insetTop + 60 dp), fondu doux jusqu'à insetTop + 132 dp. */
     private void drawVeil(Canvas c, float w, float h) {
-        if (bare) { Style.ground = Style.GROUND_MIN; return; }   // l'onde est sur l'écran du bas, presque noir
+        if (bare) {   // l'onde est sur l'écran du bas, presque noir
+            Style.ground = Style.GROUND_MIN;
+            drawSideVeil(c, w, h);
+            return;
+        }
         int mode = Style.backdropMode(getContext());
         boolean fl = mode == 1;
         float target = fl ? veilFluid : veilLights, base = fl ? SHADE_FLUID : SHADE_LIGHTS;
@@ -224,9 +237,8 @@ public class BackdropView extends View {
         double lsrc = fl ? lFluid : lLights, gTarget = Style.GROUND_MIN;
         float bTarget = 0;
         if (lsrc > 0) {
-            float y = contentTop > 0 ? Math.min(1f, contentTop / h) : 0.6f;
-            double lz = lsrc * Math.pow(1 - shadeAt(fl ? FLUID_POS : SHADE_POS, fl ? FLUID_A : SHADE_A, y), 2.2);
-            bTarget = lz <= Style.GROUND_MAX ? 0 : (float) Math.min(0.85, 1 - Math.pow(Style.GROUND_MAX / lz, 1 / 2.2));
+            double lz = under(lsrc, fl, contentTop > 0 ? Math.min(1f, contentTop / h) : 0.6f);
+            bTarget = veilFor(lz);
             gTarget = Math.max(Style.GROUND_MIN, Math.min(Style.GROUND_MAX, lz * Math.pow(1 - bTarget, 2.2)));
         }
         // au rythme du fondu du fond (900 ms) ; un changement de mode passe tout de suite à la nouvelle cible
@@ -256,6 +268,61 @@ public class BackdropView extends View {
         }
         veil.setAlpha(Math.round(255 * Math.min(1f, extra)));
         c.drawRect(0, 0, w, insetTop + 132 * dp, veil);
+    }
+
+    /** Luminance du fond à la hauteur y (fraction de l'écran), sous son voile sombre. */
+    private static double under(double l, boolean fl, float y) {
+        return l * Math.pow(1 - shadeAt(fl ? FLUID_POS : SHADE_POS, fl ? FLUID_A : SHADE_A, y), 2.2);
+    }
+
+    /** Opacité du voile qui ramène la luminance l à GROUND_MAX. */
+    private static float veilFor(double l) {
+        return l <= Style.GROUND_MAX ? 0 : (float) Math.min(0.85, 1 - Math.pow(Style.GROUND_MAX / l, 1 / 2.2));
+    }
+
+    /**
+     * Voile de droite (deux écrans) : fondu doux de 96 dp jusqu'au bord du carré du disque, puis palier jusqu'à droite.
+     * Réglé pour le bloc d'infos le plus haut (40 dp du bord) : il ne change pas avec le nombre de lignes du titre.
+     */
+    private void drawSideVeil(Canvas c, float w, float h) {
+        if (sideAt <= 0) return;
+        int mode = Style.backdropMode(getContext());
+        float dp = getResources().getDisplayMetrics().density;
+        boolean fl = mode == 1 && (cur != null || prev != null);
+        double l = fl ? lFluid : lLights;
+        if (l <= 0 || pal[0] == 0 || pal[1] == 0 || pal[2] == 0) l = Math.max(l, plainLight());
+        float target = veilFor(under(l, fl, Math.min(1f, 40 * dp / h)));
+        if (mode != veilMode) { veilMode = mode; midFrom = target; }
+        midA = midFrom + (target - midFrom) * fade();
+        if (midA < 0.004f) return;
+        float x0 = sideAt - 96 * dp;
+        if (sideW != (int) w || sideX != sideAt) {
+            sideW = (int) w;
+            sideX = sideAt;
+            float f = Math.min(1f, 96 * dp / Math.max(1f, w - x0));
+            int k = Style.VEIL;
+            sideVeil.setShader(new LinearGradient(x0, 0, w, 0,
+                    new int[]{Style.alpha(k, 0), Style.alpha(k, 71), Style.alpha(k, 184), k, k},
+                    new float[]{0f, f / 3f, 2 * f / 3f, f, 1f}, Shader.TileMode.CLAMP));
+        }
+        sideVeil.setAlpha(Math.round(255 * Math.min(1f, midA)));
+        // dès 1 dp : au tout premier pixel d'un dégradé, certains rendus tracent une ligne sombre
+        c.drawRect(x0 + dp, 0, w, h, sideVeil);
+    }
+
+    /** Luminance la plus claire des lumières tirées de l'accent (couleur absente de la palette). */
+    private double plainLight() {
+        int a = Style.accent;
+        if (a != plainAccent || plainL < 0) {
+            plainAccent = a;
+            plainL = 0;
+            for (int i = 0; i < 3; i++) {
+                int k = colorOr(0, i);
+                android.graphics.Color.colorToHSV(k, hv);
+                plainL = Math.max(plainL, Style.luminance(hv[2] < 0.3f ? Style.DARK_LIGHT : k));
+            }
+        }
+        return plainL;
     }
 
     /** Opacité (0 à 1) du voile sombre du fond à la hauteur y (fraction de l'écran), entre ses arrêts. */

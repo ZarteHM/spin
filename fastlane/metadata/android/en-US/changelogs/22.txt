@@ -1,0 +1,1 @@
+Dual screen: the top screen now shows the record on the left and the track info on the right: title, artist, album, quality, source and what plays next. The bottom controls are less crowded, and the dual screen setting is easier to find in the ⋮ menu. Small fixes in search, playlists and the queue.

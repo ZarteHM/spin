@@ -151,7 +151,8 @@ final class LibraryPanel extends LinearLayout {
     /** Passe d'un écran à deux, ou l'inverse, sur la même page, au même endroit, avec la même recherche. */
     void setTwoScreens(boolean on) {
         if (on == two) return;
-        int first = kept ? keptPos : list.getFirstVisiblePosition(), off = kept ? keptOff : topOffset();
+        if (!kept) keep();
+        int first = keptPos, off = keptOff;
         kept = false;
         Row at = rowAt(shown, first);
         Row[] under = new Row[stack.size()];
@@ -160,16 +161,35 @@ final class LibraryPanel extends LinearLayout {
         typing = false;
         for (int i = 0; i < under.length - 1; i++) stack.get(i).pos = lineOf(lines(stack.get(i), ""), under[i], stack.get(i).pos);
         fieldMode(search, this::openSearchField);
-        for (Page p : stack) if (p.form != null) for (EditText e : fields(p.form)) fieldMode(e, () -> openField(e));
+        for (Page p : stack) if (p.form != null) for (EditText e : fields(p.form)) {
+            fieldMode(e, () -> openField(e));
+            e.setSelection(e.length());
+        }
+        search.setSelection(search.length());   // recopié du champ du haut : le curseur y était resté au début
         list.setAdapter(adapter);   // les lignes gardées n'ont plus les bonnes tailles
         filter();
         list.setSelectionFromTop(lineOf(shown, at, first), off);
         refreshTyping();
     }
 
+    /**
+     * Retient la première ligne vraiment visible. Une ligne cachée dans la marge du haut ne compte pas : avec une manette
+     * ou un clavier, la liste la ramènerait entière à l'écran, et reculerait d'une ligne à chaque passage.
+     */
+    private void keep() {
+        kept = true;
+        keptPos = list.getFirstVisiblePosition();
+        keptOff = topOffset();
+        View v0 = list.getChildAt(0), v1 = list.getChildAt(1);
+        if (v1 == null || v0.getBottom() > list.getPaddingTop()) return;
+        keptPos++;
+        keptOff = v1.getTop() - list.getPaddingTop();
+    }
+
+    /** Décalage de la première ligne, tel que l'attend setSelectionFromTop (qui ajoute la marge de la liste). */
     private int topOffset() {
         View v0 = list.getChildAt(0);
-        return v0 == null ? 0 : v0.getTop();
+        return v0 == null ? 0 : v0.getTop() - list.getPaddingTop();
     }
 
     /** Première case de la ligne i, pour la retrouver quand le nombre de colonnes change. */
@@ -189,7 +209,7 @@ final class LibraryPanel extends LinearLayout {
 
     @Override protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        if (!kept) { keptPos = list.getFirstVisiblePosition(); keptOff = topOffset(); kept = true; }
+        if (!kept) keep();
     }
 
     @Override protected void onAttachedToWindow() {
@@ -543,12 +563,11 @@ final class LibraryPanel extends LinearLayout {
             // on retrouvera la page de dessous où on l'a laissée
             Page under = top();
             under.pos = list.getFirstVisiblePosition();
-            View v0 = list.getChildAt(0);
-            under.off = v0 == null ? 0 : v0.getTop();
+            under.off = topOffset();
         }
         stack.add(p);
         if (stack.size() > MAX_DEPTH) stack.remove(1);
-        if (searchBox.getVisibility() == VISIBLE) { search.setText(""); searchBox.setVisibility(GONE); hideKeyboard(); }
+        if (searchBox.getVisibility() == VISIBLE) { search.setText(""); searchBox.setVisibility(GONE); searchBtn.setActive(false); hideKeyboard(); }
         render();
     }
 
@@ -584,8 +603,7 @@ final class LibraryPanel extends LinearLayout {
         if (atRoot()) {
             // on garde la position de défilement (l'index des serveurs peut arriver pendant qu'on fait défiler)
             int first = list.getFirstVisiblePosition();
-            View v0 = list.getChildAt(0);
-            int topY = v0 == null ? 0 : v0.getTop();
+            int topY = topOffset();
             stack.clear();
             stack.add(rootPage(tab));
             render();
@@ -602,8 +620,7 @@ final class LibraryPanel extends LinearLayout {
         if (tab == T_QUEUE && atRoot() && player.version != lastQueueVersion) {
             lastQueueVersion = player.version;
             int first = list.getFirstVisiblePosition();
-            View v0 = list.getChildAt(0);
-            int topY = v0 == null ? 0 : v0.getTop();
+            int topY = topOffset();
             top().rows = queuePage().rows;
             filter();
             list.setSelectionFromTop(first, topY);
@@ -1236,8 +1253,7 @@ final class LibraryPanel extends LinearLayout {
                 p.reload.run();
                 if (top() != p) return;
                 int first = list.getFirstVisiblePosition();
-                View v0 = list.getChildAt(0);
-                int topY = v0 == null ? 0 : v0.getTop();
+                int topY = topOffset();
                 filter();
                 updateMore();
                 list.setSelectionFromTop(first, topY);
@@ -1358,7 +1374,17 @@ final class LibraryPanel extends LinearLayout {
                 .danger(R.drawable.ic_remove, "Supprimer la liste…", null, () -> Sheet.confirm(c, "Supprimer « " + pl.name + " » ?",
                         "Les morceaux restent dans la bibliothèque.", R.drawable.ic_remove, "Supprimer", true, () -> {
                             Playlists.delete(c, pl);
-                            if (stack.size() > 1) back();
+                            if (stack.size() > 1) {
+                                // l'onglet dessous montrait encore la liste : refait, au même défilement
+                                Page r = stack.get(0);
+                                if (r.root) {
+                                    Page n = rootPage(tab);
+                                    n.pos = r.pos;
+                                    n.off = r.off;
+                                    stack.set(0, n);
+                                }
+                                back();
+                            }
                             else if (!atRoot()) showTab(T_PLAYLISTS);   // liste ouverte seule depuis le lecteur
                             else refresh();
                         }, "Annuler"))
@@ -1693,8 +1719,7 @@ final class LibraryPanel extends LinearLayout {
         Page p = top();
         if (p.reload == null || p.form != null) return;
         int first = list.getFirstVisiblePosition();
-        View v0 = list.getChildAt(0);
-        int topY = v0 == null ? 0 : v0.getTop();
+        int topY = topOffset();
         p.reload.run();
         filter();
         list.setSelectionFromTop(first, topY);
@@ -1729,7 +1754,7 @@ final class LibraryPanel extends LinearLayout {
                     host.toast("Liste « " + n + " » créée");
                 })));
         if (!q.isEmpty()) p.rows.add(action(R.drawable.ic_close, "Vider la file", Library.count(q.size()), () ->
-                Sheet.confirm(getContext(), "Vider la file d'attente ?", null, R.drawable.ic_close, "Vider", true, player::clearQueue, "Annuler")));
+                Sheet.confirm(getContext(), "Vider la file d'attente ?", null, R.drawable.ic_remove, "Vider", true, player::clearQueue, "Annuler")));
         for (int i = 0; i < q.size(); i++) {
             final int idx = i;
             Track t = q.get(i);
