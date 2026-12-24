@@ -84,6 +84,30 @@ final class ErrorBanner extends LinearLayout {
 
     void setOnAction(OnAction a) { onAction = a; }
 
+    /** Deux écrans : place réservée de 60 dp ; détail sur une ligne, simple fondu de 150 ms. */
+    private boolean low;
+
+    void setLow(boolean on) {
+        low = on;
+        detail.setMaxLines(on ? 1 : 2);
+        // un fondu en cours est mené à son terme : la vue change de fenêtre
+        boolean out = getTag() != null;
+        animate().cancel();
+        setTag(null);
+        setAlpha(1f);
+        setTranslationY(0);
+        if (out) setVisibility(GONE);
+    }
+
+    /** Hauteur du bandeau avec un détail d'une ligne (grande police comprise). */
+    int lowHeight() { return getPaddingTop() + getPaddingBottom() + line(title) + line(detail); }
+
+    /** Hauteur d'une ligne seule, marges de la police comprises. */
+    private static int line(TextView t) {
+        android.graphics.Paint.FontMetricsInt m = t.getPaint().getFontMetricsInt();
+        return Math.max(t.getLineHeight(), m.bottom - m.top);
+    }
+
     int shownCase() { return shownCase; }
 
     /** Affiche le cas (Tape.FAIL_… ou SLOW) pour un morceau de cette source ; sans effet s'il est déjà là. */
@@ -111,8 +135,8 @@ final class ErrorBanner extends LinearLayout {
         setTag(null);
         setVisibility(VISIBLE);
         setAlpha(0f);
-        setTranslationY(-dp(8));
-        animate().alpha(1f).translationY(0).setDuration(200).start();
+        setTranslationY(low ? 0 : -dp(8));
+        animate().alpha(1f).translationY(0).setDuration(low ? 150 : 200).start();
     }
 
     /** Sortie : fondu de 150 ms. */

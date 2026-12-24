@@ -52,6 +52,9 @@ final class LibraryPanel extends LinearLayout {
         void toast(String s);
         void openUrl(String url);
         void showMenu();
+        /** Deux écrans : ouvre le champ du haut pour cette saisie, ou le referme. */
+        void input(TopField.Ask a);
+        void closeInput();
     }
 
     static final String[] TABS = {"Accueil", "Albums", "Artistes", "Morceaux", "Genres", "Listes", "File"};
@@ -59,7 +62,7 @@ final class LibraryPanel extends LinearLayout {
     /** Écran Sources (dossiers et serveurs) : hors des onglets. */
     static final int T_SOURCES = 7;
 
-    /** Affichages : grandes pochettes (2 colonnes), petites (3 colonnes), liste. */
+    /** Affichages : grandes pochettes (2 colonnes, 3 avec deux écrans), petites (3, ou 5), liste. */
     static final int V_LARGE = 0, V_SMALL = 1, V_LIST = 2;
 
     /** Une ligne (ou une case de grille). */
@@ -134,6 +137,115 @@ final class LibraryPanel extends LinearLayout {
     private int viewMode(Page p) {
         if (p.viewKey == null) return p.grid ? V_LARGE : V_LIST;
         return getContext().getSharedPreferences("spin", Context.MODE_PRIVATE).getInt("view_" + p.viewKey, p.viewDefault);
+    }
+
+    // ---------- deux écrans ----------
+    /** La bibliothèque est sur l'écran du bas : plus de colonnes, saisies dans le champ du haut. */
+    private boolean two;
+    /** Recherche en cours de frappe en haut : onglets et mini-lecteur laissent la place aux résultats. */
+    private boolean typing;
+    /** Défilement retrouvé quand la vue change de fenêtre (une ListView détachée repart du début). */
+    private int keptPos, keptOff;
+    private boolean kept;
+
+    /** Passe d'un écran à deux, ou l'inverse, sur la même page, au même endroit, avec la même recherche. */
+    void setTwoScreens(boolean on) {
+        if (on == two) return;
+        int first = kept ? keptPos : list.getFirstVisiblePosition(), off = kept ? keptOff : topOffset();
+        kept = false;
+        Row at = rowAt(shown, first);
+        Row[] under = new Row[stack.size()];
+        for (int i = 0; i < under.length - 1; i++) under[i] = rowAt(lines(stack.get(i), ""), stack.get(i).pos);
+        two = on;
+        typing = false;
+        for (int i = 0; i < under.length - 1; i++) stack.get(i).pos = lineOf(lines(stack.get(i), ""), under[i], stack.get(i).pos);
+        fieldMode(search, this::openSearchField);
+        for (Page p : stack) if (p.form != null) for (EditText e : fields(p.form)) fieldMode(e, () -> openField(e));
+        list.setAdapter(adapter);   // les lignes gardées n'ont plus les bonnes tailles
+        filter();
+        list.setSelectionFromTop(lineOf(shown, at, first), off);
+        refreshTyping();
+    }
+
+    private int topOffset() {
+        View v0 = list.getChildAt(0);
+        return v0 == null ? 0 : v0.getTop();
+    }
+
+    /** Première case de la ligne i, pour la retrouver quand le nombre de colonnes change. */
+    private static Row rowAt(List<Object> lines, int i) {
+        Object o = i >= 0 && i < lines.size() ? lines.get(i) : null;
+        return o instanceof Row[] ? ((Row[]) o)[0] : o instanceof Row ? (Row) o : null;
+    }
+
+    private static int lineOf(List<Object> lines, Row r, int fallback) {
+        if (r != null) for (int i = 0; i < lines.size(); i++) {
+            Object o = lines.get(i);
+            if (o == r) return i;
+            if (o instanceof Row[]) for (Row x : (Row[]) o) if (x == r) return i;
+        }
+        return Math.max(0, Math.min(fallback, lines.size() - 1));
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        if (!kept) { keptPos = list.getFirstVisiblePosition(); keptOff = topOffset(); kept = true; }
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (kept) { kept = false; list.setSelectionFromTop(keptPos, keptOff); }
+    }
+
+    /** Avec deux écrans, un champ garde son aspect mais devient un bouton qui ouvre le champ du haut. */
+    private void fieldMode(EditText e, Runnable open) {
+        e.setFocusable(!two);
+        e.setFocusableInTouchMode(!two);
+        e.setCursorVisible(!two);
+        e.setLongClickable(!two);
+        e.setOnClickListener(two ? v -> open.run() : null);
+    }
+
+    private static List<EditText> fields(View v) {
+        List<EditText> l = new ArrayList<>();
+        if (v instanceof EditText) l.add((EditText) v);
+        else if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) l.addAll(fields(((ViewGroup) v).getChildAt(i)));
+        return l;
+    }
+
+    private void openSearchField() {
+        TopField.Ask a = new TopField.Ask("Rechercher");
+        a.hint = "Rechercher";
+        a.text = search.getText().toString();
+        a.action = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH;
+        a.change = search::setText;
+        a.closed = () -> { typing = false; refreshTyping(); };
+        host.input(a);
+        typing = true;
+        refreshTyping();
+    }
+
+    /** Champ d'un formulaire : « Suivant » mène au champ d'après, « OK » au dernier. */
+    private void openField(EditText e) {
+        List<EditText> all = fields((View) e.getParent());
+        int i = all.indexOf(e);
+        TopField.Ask a = new TopField.Ask((String) e.getTag());
+        a.hint = e.getHint() != null ? e.getHint().toString() : "";
+        a.text = e.getText().toString();
+        a.type = e.getInputType();
+        a.change = e::setText;
+        if (i + 1 < all.size()) {
+            a.action = android.view.inputmethod.EditorInfo.IME_ACTION_NEXT;
+            a.next = () -> openField(all.get(i + 1));
+        }
+        e.requestRectangleOnScreen(new android.graphics.Rect(0, 0, e.getWidth(), e.getHeight()));
+        host.input(a);
+    }
+
+    private void refreshTyping() {
+        Page p = stack.isEmpty() ? null : top();
+        tabScroll.setVisibility(typing || p == null || !p.root || tab == T_SOURCES ? GONE : VISIBLE);
+        mini.update();
     }
 
     private void cycleView() {
@@ -503,7 +615,8 @@ final class LibraryPanel extends LinearLayout {
         searchBox.setVisibility(show ? VISIBLE : GONE);
         searchBtn.setActive(show);
         InputMethodManager im = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (show) {
+        if (show && two) openSearchField();
+        else if (show) {
             search.requestFocus();
             if (im != null) im.showSoftInput(search, 0);
         } else {
@@ -528,7 +641,7 @@ final class LibraryPanel extends LinearLayout {
         boolean home = closes ? nested : !nested && tab != T_HOME;
         homeBtn.setVisibility(home ? VISIBLE : GONE);
         title.setPadding(showBack || home ? dp(4) : dp(12), 0, dp(8), 0);
-        tabScroll.setVisibility(nested ? GONE : VISIBLE);
+        tabScroll.setVisibility(nested || typing ? GONE : VISIBLE);
         updateMore();
         View old = content.findViewWithTag("form");
         if (old != null) content.removeView(old);
@@ -544,6 +657,9 @@ final class LibraryPanel extends LinearLayout {
         updateViewBtn();
         searchBtn.setVisibility(tab == T_SOURCES ? GONE : VISIBLE);
         list.setVisibility(VISIBLE);
+        // écran du bas : la page s'ouvre toujours en haut (la liste change de hauteur avec les onglets, et ses
+        // anciennes lignes la ramèneraient à leur défilement) : « Lire » doit être visible
+        if (two) list.setAdapter(adapter);
         filter();
         list.setSelection(0);
     }
@@ -566,10 +682,8 @@ final class LibraryPanel extends LinearLayout {
         return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
     }
 
-    private void filter() {
-        if (stack.isEmpty()) return;
-        Page p = top();
-        String q = fold(search.getText().toString().trim());
+    /** Lignes d'une page pour cette recherche (en-tête, lignes, rangées de la grille). */
+    private List<Object> lines(Page p, String q) {
         List<Row> rows = new ArrayList<>();
         for (Row r : p.rows) {
             if (r.carousel != null) {
@@ -583,7 +697,7 @@ final class LibraryPanel extends LinearLayout {
         if (p.header != null && q.isEmpty() && (!p.rows.isEmpty() || p.header.state != 0)) out.add(p.header);
         int mode = viewMode(p);
         if (mode != V_LIST) {
-            int cols = mode == V_LARGE ? 2 : 3;
+            int cols = mode == V_LARGE ? (two ? 3 : 2) : two ? 5 : 3;
             List<Row> cells = new ArrayList<>();
             for (Row r : rows) {
                 if (r.action || r.section || r.carousel != null) {
@@ -594,6 +708,14 @@ final class LibraryPanel extends LinearLayout {
             }
             flushCells(out, cells, cols);
         } else out.addAll(rows);
+        return out;
+    }
+
+    private void filter() {
+        if (stack.isEmpty()) return;
+        Page p = top();
+        String q = fold(search.getText().toString().trim());
+        List<Object> out = lines(p, q);
         shown = out;
         adapter.notifyDataSetChanged();
         boolean noRows = out.isEmpty() && p.form == null;
@@ -620,6 +742,7 @@ final class LibraryPanel extends LinearLayout {
     }
 
     private void hideKeyboard() {
+        if (two) { host.closeInput(); return; }
         InputMethodManager im = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         if (im != null) im.hideSoftInputFromWindow(getWindowToken(), 0);
     }
@@ -760,6 +883,16 @@ final class LibraryPanel extends LinearLayout {
     }
 
     private void askName(String title, String initial, java.util.function.Consumer<String> done) {
+        if (two) {
+            TopField.Ask a = new TopField.Ask(title);
+            a.text = initial;
+            a.select = true;
+            a.needed = true;
+            a.key = "OK";
+            a.done = n -> done.accept(n.trim());
+            host.input(a);
+            return;
+        }
         EditText e = new EditText(getContext());
         e.setSingleLine(true);
         e.setText(initial);
@@ -778,6 +911,7 @@ final class LibraryPanel extends LinearLayout {
                 .create();
         if (dlg.getWindow() != null) dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
         dlg.show();
+        Sheet.opened(getContext(), dlg);
         e.requestFocus();
     }
 
@@ -1170,10 +1304,9 @@ final class LibraryPanel extends LinearLayout {
                 have > 0 ? have + " sur " + server + " déjà sur le téléphone" : Library.count(server) + " à télécharger",
                 () -> host.toast(Downloads.download(getContext(), tracks) > 0 ? "Téléchargement lancé" : "Déjà téléchargé ou en cours")));
         else p.rows.add(at, action(R.drawable.ic_down, "Disponible hors ligne", Library.count(have) + " · " + Downloads.size(getContext(), tracks)
-                + " · toucher pour supprimer", () -> new AlertDialog.Builder(getContext()).setTitle("Supprimer les téléchargements ?")
-                .setMessage("Les morceaux resteront écoutables en ligne.")
-                .setPositiveButton("Supprimer", (dl, w) -> { Downloads.remove(getContext(), tracks); refresh(); })
-                .setNegativeButton("Annuler", null).show()));
+                + " · toucher pour supprimer", () -> Sheet.confirm(getContext(), "Supprimer les téléchargements ?",
+                "Les morceaux resteront écoutables en ligne.", R.drawable.ic_remove, "Supprimer", true,
+                () -> { Downloads.remove(getContext(), tracks); refresh(); }, "Annuler")));
     }
 
     /** Page d'une liste de Spin (modifiable). */
@@ -1222,16 +1355,13 @@ final class LibraryPanel extends LinearLayout {
                     Playlists.save(c);
                     if (!atRoot() && top().reload != null) { top().reload.run(); render(); } else refresh();
                 }))
-                .danger(R.drawable.ic_remove, "Supprimer la liste…", null, () -> new AlertDialog.Builder(c)
-                        .setTitle("Supprimer « " + pl.name + " » ?")
-                        .setMessage("Les morceaux restent dans la bibliothèque.")
-                        .setPositiveButton("Supprimer", (dl, w) -> {
+                .danger(R.drawable.ic_remove, "Supprimer la liste…", null, () -> Sheet.confirm(c, "Supprimer « " + pl.name + " » ?",
+                        "Les morceaux restent dans la bibliothèque.", R.drawable.ic_remove, "Supprimer", true, () -> {
                             Playlists.delete(c, pl);
                             if (stack.size() > 1) back();
                             else if (!atRoot()) showTab(T_PLAYLISTS);   // liste ouverte seule depuis le lecteur
                             else refresh();
-                        })
-                        .setNegativeButton("Annuler", null).show())
+                        }, "Annuler"))
                 .show();
     }
 
@@ -1523,10 +1653,9 @@ final class LibraryPanel extends LinearLayout {
         List<String> fs = Library.folders(c);
         for (String f : fs) {
             Row r = action(R.drawable.ic_folder, Library.folderLabel(f), Library.count(Library.countIn(c, f)), null);
-            r.click = () -> new AlertDialog.Builder(c)
-                    .setTitle("Retirer ce dossier ?")
-                    .setMessage(Library.folderLabel(f) + "\n\nLes fichiers ne sont pas supprimés : Spin arrête simplement de les lister.")
-                    .setPositiveButton("Retirer", (dl, w) -> {
+            r.click = () -> Sheet.confirm(c, "Retirer ce dossier ?",
+                    Library.folderLabel(f) + "\n\nLes fichiers ne sont pas supprimés : Spin arrête simplement de les lister.",
+                    R.drawable.ic_remove, "Retirer", true, () -> {
                         List<String> l = Library.folders(c);
                         l.remove(f);
                         Library.setFolders(c, l);
@@ -1535,9 +1664,7 @@ final class LibraryPanel extends LinearLayout {
                                     android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         } catch (Exception ignored) {}
                         host.rescan();
-                    })
-                    .setNegativeButton("Annuler", null)
-                    .show();
+                    }, "Annuler");
             p.rows.add(r);
         }
         p.rows.add(action(R.drawable.ic_add, "Ajouter un dossier", "Spin parcourt aussi ses sous-dossiers", host::addFolder));
@@ -1602,9 +1729,7 @@ final class LibraryPanel extends LinearLayout {
                     host.toast("Liste « " + n + " » créée");
                 })));
         if (!q.isEmpty()) p.rows.add(action(R.drawable.ic_close, "Vider la file", Library.count(q.size()), () ->
-                new AlertDialog.Builder(getContext()).setTitle("Vider la file d'attente ?")
-                        .setPositiveButton("Vider", (dl, w) -> player.clearQueue())
-                        .setNegativeButton("Annuler", null).show()));
+                Sheet.confirm(getContext(), "Vider la file d'attente ?", null, R.drawable.ic_close, "Vider", true, player::clearQueue, "Annuler")));
         for (int i = 0; i < q.size(); i++) {
             final int idx = i;
             Track t = q.get(i);
@@ -1669,6 +1794,8 @@ final class LibraryPanel extends LinearLayout {
         e.setBackground(Style.round(Style.SURFACE2, dp(14)));
         e.setPadding(dp(16), 0, dp(16), 0);
         form.addView(e, new LayoutParams(-1, dp(52)));
+        e.setTag(label);
+        if (two) fieldMode(e, () -> openField(e));
         return e;
     }
 
@@ -1827,9 +1954,9 @@ final class LibraryPanel extends LinearLayout {
                     String t = fs == null ? "Impossible de lister vos serveurs" : "Aucun serveur trouvé sur ce compte";
                     Row r = action(R.drawable.ic_warning, t, (fe != null ? fe + " · " : "") + Plex.lastInfo, null);
                     r.warn = true;
-                    r.click = () -> new AlertDialog.Builder(getContext()).setTitle(t)
-                            .setMessage(r.sub + "\n\nVérifiez que le serveur est allumé et connecté au même compte Plex que celui utilisé ici.")
-                            .setPositiveButton("OK", null).show();
+                    r.click = () -> Sheet.confirm(getContext(), t,
+                            r.sub + "\n\nVérifiez que le serveur est allumé et connecté au même compte Plex que celui utilisé ici.",
+                            R.drawable.ic_close, "OK", false, null, null);
                     p.rows.add(r);
                     p.rows.add(action(R.drawable.ic_refresh, "Réessayer", null, () -> { back(); push(plexServers()); }));
                 }
@@ -1849,8 +1976,8 @@ final class LibraryPanel extends LinearLayout {
                         if (fa == null || p.rows.isEmpty()) return;
                         String hint = (fs == null || fs.isEmpty()) ? "Est-ce bien le compte de votre app Plex ? Sinon, déconnectez-vous et reconnectez-vous avec celui-là." : null;
                         Row a = action(R.drawable.ic_person, "Compte : " + fa, hint, null);
-                        a.click = () -> new AlertDialog.Builder(getContext()).setTitle("Compte Plex connecté")
-                                .setMessage(fa + (hint != null ? "\n\n" + hint : "")).setPositiveButton("OK", null).show();
+                        a.click = () -> Sheet.confirm(getContext(), "Compte Plex connecté",
+                                fa + (hint != null ? "\n\n" + hint : ""), R.drawable.ic_close, "OK", false, null, null);
                         p.rows.add(0, a);
                         if (!stack.isEmpty() && top() == p) filter();
                     });
@@ -1862,6 +1989,17 @@ final class LibraryPanel extends LinearLayout {
     }
 
     private void askPlexAddress() {
+        if (two) {
+            TopField.Ask a = new TopField.Ask("Adresse du serveur Plex");
+            a.hint = "192.168.1.20:32400";
+            a.type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
+            a.action = android.view.inputmethod.EditorInfo.IME_ACTION_GO;
+            a.key = "Connecter";
+            a.needed = true;
+            a.done = this::connectPlex;
+            host.input(a);
+            return;
+        }
         EditText e = new EditText(getContext());
         e.setHint("192.168.1.20:32400");
         e.setSingleLine(true);
@@ -1869,27 +2007,28 @@ final class LibraryPanel extends LinearLayout {
         FrameLayout box = new FrameLayout(getContext());
         box.setPadding(dp(20), dp(8), dp(20), 0);
         box.addView(e);
-        new AlertDialog.Builder(getContext())
+        Sheet.opened(getContext(), new AlertDialog.Builder(getContext())
                 .setTitle("Adresse du serveur Plex")
                 .setMessage("L'adresse IP de votre serveur (TrueNAS…) sur le réseau local, avec le port 32400.")
                 .setView(box)
-                .setPositiveButton("Connecter", (dl, w) -> {
-                    String u = e.getText().toString().trim();
-                    if (u.isEmpty()) return;
-                    host.toast("Connexion à " + u + "…");
-                    new Thread(() -> {
-                        String err = null;
-                        try { Plex.manual(getContext(), u); } catch (Exception ex) { err = ex.getMessage(); }
-                        final String fe = err;
-                        h.post(() -> {
-                            if (fe != null) new AlertDialog.Builder(getContext()).setTitle("Connexion impossible")
-                                    .setMessage(fe).setPositiveButton("OK", null).show();
-                            else { host.toast("Connecté à " + Plex.serverName(getContext()) + " · lecture de la bibliothèque…"); serverChanged(); }
-                        });
-                    }, "spin-px-manual").start();
-                })
+                .setPositiveButton("Connecter", (dl, w) -> connectPlex(e.getText().toString()))
                 .setNegativeButton("Annuler", null)
-                .show();
+                .show());
+    }
+
+    private void connectPlex(String address) {
+        String u = address.trim();
+        if (u.isEmpty()) return;
+        host.toast("Connexion à " + u + "…");
+        new Thread(() -> {
+            String err = null;
+            try { Plex.manual(getContext(), u); } catch (Exception ex) { err = ex.getMessage(); }
+            final String fe = err;
+            h.post(() -> {
+                if (fe != null) Sheet.confirm(getContext(), "Connexion impossible", fe, R.drawable.ic_close, "OK", false, null, null);
+                else { host.toast("Connecté à " + Plex.serverName(getContext()) + " · lecture de la bibliothèque…"); serverChanged(); }
+            });
+        }, "spin-px-manual").start();
     }
 
     private void pickServer(Plex.Server s) {
@@ -1999,11 +2138,14 @@ final class LibraryPanel extends LinearLayout {
         @Override public int getCount() { return shown.size(); }
         @Override public Object getItem(int i) { return shown.get(i); }
         @Override public long getItemId(int i) { return i; }
-        @Override public int getViewTypeCount() { return 5; }
+        @Override public int getViewTypeCount() { return 6; }
         @Override public int getItemViewType(int i) {
             Object o = shown.get(i);
             if (o instanceof Header) return 0;
-            if (o instanceof Row[]) return ((Row[]) o).length == 3 ? 3 : 2;
+            if (o instanceof Row[]) {   // 2 ou 3 colonnes, 3 ou 5 avec deux écrans
+                int n = ((Row[]) o).length;
+                return n == 5 ? 5 : n == 3 ? 3 : 2;
+            }
             return ((Row) o).carousel != null ? 4 : 1;
         }
         @Override public boolean isEnabled(int i) { return false; }
@@ -2175,7 +2317,7 @@ final class LibraryPanel extends LinearLayout {
     private View gridView(Row[] pair, View v, int parentW) {
         LinearLayout line;
         int cols = pair.length;
-        boolean small = cols > 2;
+        boolean small = cols > (two ? 3 : 2);
         if (v == null) {
             line = new LinearLayout(getContext());
             line.setPadding(dp(10), 0, dp(10), dp(small ? 2 : 6));
@@ -2306,11 +2448,26 @@ final class LibraryPanel extends LinearLayout {
                 cl.rightMargin = dp(6);
                 line.addView(cell, cl);
             }
-            cell.setOnClickListener(x -> { if (r.click != null) r.click.run(); });
+            cell.setOnClickListener(x -> { if (two) hideKeyboard(); if (r.click != null) r.click.run(); });
             if (r.longClick != null) cell.setOnLongClickListener(x -> { r.longClick.run(); return true; });
         }
         hs.addView(line);
         return hs;
+    }
+
+    /**
+     * Écran du bas : pochette de 120 dp au plus, un peu moins quand le titre prend deux lignes ou que la police est
+     * grande, pour que « Lire » se voie sans défiler.
+     */
+    private int lowCover(Header hd) {
+        android.text.TextPaint tp = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
+        tp.setTypeface(Style.bold());
+        float sp = getResources().getDisplayMetrics().scaledDensity;
+        tp.setTextSize(24 * sp);
+        int lines = hd.title != null && tp.measureText(hd.title) > getWidth() - dp(48) ? 2 : 1;
+        // marges, titre, artiste, information, boutons
+        float rest = 42 + (24 * 1.2f * lines + 14 * 1.2f) * sp / d + (hd.artist != null ? 50 : 6) + 48;
+        return Math.round(Math.max(64, Math.min(120, list.getHeight() / d - rest)));
     }
 
     private View headerView(Header hd) {
@@ -2321,9 +2478,9 @@ final class LibraryPanel extends LinearLayout {
         if (hd.cover != null) {
             ImageView iv = art(dp(18), false);
             iv.setElevation(dp(12));
-            int s = Math.min(dp(260), Math.round(getWidth() * 0.62f));
+            int s = Math.min(dp(two ? lowCover(hd) : 260), Math.round(getWidth() * 0.62f));
             LayoutParams il = new LayoutParams(s, s);
-            il.topMargin = dp(8);
+            il.topMargin = dp(two ? 0 : 8);
             box.addView(iv, il);
             showArt(iv, hd.cover, 600, R.drawable.ic_album);
         }
@@ -2337,7 +2494,7 @@ final class LibraryPanel extends LinearLayout {
             t.setMaxLines(2);
             t.setEllipsize(TextUtils.TruncateAt.END);
             LayoutParams tl = new LayoutParams(-1, -2);
-            tl.topMargin = dp(20);
+            tl.topMargin = dp(two ? 10 : 20);
             box.addView(t, tl);
         }
         boolean artistLine = hd.artist != null;
@@ -2365,7 +2522,7 @@ final class LibraryPanel extends LinearLayout {
         bl2.leftMargin = dp(6);
         btns.addView(shuf, bl2);
         LayoutParams btl = new LayoutParams(-1, -2);
-        btl.topMargin = dp(18);
+        btl.topMargin = dp(two ? 10 : 18);
         box.addView(btns, btl);
         if (hd.state != 0) {
             // liste de serveur pas encore lue : boutons inactifs, puis l'état à la place des morceaux
@@ -2504,7 +2661,7 @@ final class LibraryPanel extends LinearLayout {
 
         void update() {
             Track t = player.current();
-            setVisibility(t == null ? GONE : VISIBLE);
+            setVisibility(t == null || typing ? GONE : VISIBLE);
             if (t == null) return;
             if (player.version != ver) {
                 ver = player.version;

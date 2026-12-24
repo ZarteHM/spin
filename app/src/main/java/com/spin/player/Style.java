@@ -41,6 +41,8 @@ final class Style {
     static final int FILL = 0x1AFFFFFF;
     /** Poignée des feuilles qui montent du bas. */
     static final int HANDLE = 0x33FFFFFF;
+    /** Voile derrière un panneau ou une saisie. */
+    static final int SCRIM = 0x99000000;
     /** Actions qui détruisent (se déconnecter, tout supprimer) : texte et icône seulement, jamais en aplat. */
     static final int DANGER = 0xFFFF7A7A;
     /** Dégradé des pastilles sans couleur propre (Picture disc). */

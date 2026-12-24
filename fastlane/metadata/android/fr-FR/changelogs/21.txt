@@ -1,0 +1,1 @@
+Deux écrans : sur une console comme l'AYN Thor, le vinyle et son fond occupent l'écran du haut, et les commandes, la bibliothèque et les menus passent sur celui du bas. Pour chercher, le clavier s'ouvre en haut et les résultats restent en bas. Réglage dans le menu ⋮.

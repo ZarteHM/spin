@@ -70,6 +70,11 @@ public class BackdropView extends View {
 
     void setInsetTop(int t) { if (t != insetTop) { insetTop = t; invalidate(); } }
 
+    /** Deux écrans : aucun texte sur le fond, donc ni voile du haut ni voile du milieu. */
+    private boolean bare;
+
+    void setBare(boolean on) { if (on != bare) { bare = on; veilMode = -1; sizeLow(getWidth(), getHeight()); invalidate(); } }
+
     /** Haut du bloc titre (px, dans les coordonnées du fond) : le voile du milieu s'y cale. */
     void setContentTop(int t) { if (t != contentTop) { contentTop = t; invalidate(); } }
 
@@ -210,6 +215,7 @@ public class BackdropView extends View {
 
     /** Voile du haut : palier jusqu'au bas de la barre (insetTop + 60 dp), fondu doux jusqu'à insetTop + 132 dp. */
     private void drawVeil(Canvas c, float w, float h) {
+        if (bare) { Style.ground = Style.GROUND_MIN; return; }   // l'onde est sur l'écran du bas, presque noir
         int mode = Style.backdropMode(getContext());
         boolean fl = mode == 1;
         float target = fl ? veilFluid : veilLights, base = fl ? SHADE_FLUID : SHADE_LIGHTS;
@@ -343,13 +349,19 @@ public class BackdropView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
+        sizeLow(w, h);
+    }
+
+    /** Petit rendu des nappes ; deux écrans : LOW_W compte pour la hauteur, sinon les bords feraient des marches en paysage. */
+    private void sizeLow(int w, int h) {
         if (w <= 0 || h <= 0) return;
-        int lh = Math.max(1, Math.round(LOW_W * (float) h / w));
+        int lw = bare && w > h ? Math.round(LOW_W * (float) w / h) : LOW_W;
+        int lh = Math.max(1, Math.round(lw * (float) h / w));
         // seulement au changement de taille : rien n'est créé pendant le dessin
-        low = Bitmap.createBitmap(LOW_W, lh, Bitmap.Config.ARGB_8888);
+        low = Bitmap.createBitmap(lw, lh, Bitmap.Config.ARGB_8888);
         lowC = new Canvas(low);
-        px = new int[LOW_W * lh];
-        idx = new byte[LOW_W * lh];
+        px = new int[lw * lh];
+        idx = new byte[lw * lh];
         quantAt = 0;
     }
 
@@ -387,7 +399,7 @@ public class BackdropView extends View {
             if (spread < 40) return false;   // couleurs presque identiques : rendu habituel
             quantAt = now;
             // les couches, à l'échelle du petit rendu
-            float k = LOW_W / (float) getWidth();
+            float k = low.getWidth() / (float) getWidth();
             lowC.drawColor(Style.mix(colorOr(cp[0], 0), 0xFF000000, 0.45f) | 0xFF000000);
             lowC.save();
             lowC.scale(k, k);

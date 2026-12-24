@@ -1,0 +1,1 @@
+Dual screen: on handhelds like the AYN Thor, the record and its backdrop fill the top screen while the controls, library and menus move to the bottom one. When searching, the keyboard opens on top and results stay at the bottom. Toggle it in the ⋮ menu.

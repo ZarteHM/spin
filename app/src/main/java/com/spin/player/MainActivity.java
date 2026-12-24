@@ -2,9 +2,10 @@ package com.spin.player;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -18,6 +19,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -28,7 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-public class MainActivity extends Activity implements LibraryPanel.Host {
+public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.Stage {
     static final float[] SPEEDS = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
     static final float MIN_SPEED = 0.5f, MAX_SPEED = 2f;
     static volatile boolean visible;
@@ -56,8 +58,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             refreshStates();
             refreshKeys();
             // la bibliothèque couvre le lecteur : on ne redessine rien dessous
-            if (!playerHidden) {
-                wave.refresh();
+            if (!playerHidden) wave.refresh();
+            if (!playerHidden || two) {   // deux écrans : rien ne couvre le disque
                 // le disque s'anime seul pendant la lecture, mais il faut le réveiller quand elle démarre
                 if (player.playing() || engine.scrubbing) disc.invalidate();
                 if (player.playing()) backdrop.invalidate();
@@ -75,6 +77,13 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        dual = new DualScreen(this, new DualScreen.Host() {
+            @Override public ViewGroup floor() { return floorView(); }
+            @Override public void twoScreens(boolean on) { setTwoScreens(on); }
+            @Override public boolean front() { return resumed; }
+        });
+        // un écran du bas attend : tout de suite en paysage, sans passer par le portrait
+        if (dual.expected()) setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         dp = getResources().getDisplayMetrics().density;
         getWindow().setStatusBarColor(0);
         getWindow().setNavigationBarColor(0);
@@ -87,7 +96,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         lastSkipped = player.skipped;
         Style.setAccent(this, Style.targetAccent(this, player.coverAccent));
 
-        FrameLayout frame = new FrameLayout(this);
+        frame = new TopFrame(this);
         // le fond peint déjà tout l'écran : ni fond de fenêtre ni fond de cadre en dessous (deux couches de moins par image)
         getWindow().setBackgroundDrawable(null);
         backdrop = new BackdropView(this);
@@ -396,7 +405,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
 
         // le voile du milieu du fond se cale sur le haut du bloc titre (toutes dispositions, avec ou sans disque)
         View.OnLayoutChangeListener place = (v, l, t, r, btm, ol, ot, or, ob) -> {
-            backdrop.setContentTop(root.getTop() + infoBlock.getTop() - backdrop.getTop());
+            if (!two) backdrop.setContentTop(root.getTop() + infoBlock.getTop() - backdrop.getTop());
         };
         infoBlock.addOnLayoutChangeListener(place);
 
@@ -417,10 +426,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         frame.setOnApplyWindowInsetsListener((v, ins) -> {
             insetTop = ins.getSystemWindowInsetTop();
             insetBottom = ins.getSystemWindowInsetBottom();
-            root.setPadding(0, insetTop + dp(4), 0, insetBottom);
-            fxSheet.setPadding(dp(16), dp(8), dp(16), insetBottom + dp(16));
-            library.setInsets(insetTop, insetBottom);
-            backdrop.setInsetTop(insetTop);
+            if (!two) applyInsets(insetTop, insetBottom);
+            else topField.setKeyboard(Build.VERSION.SDK_INT >= 30 ? ins.isVisible(android.view.WindowInsets.Type.ime()) : insetBottom > dp(100));
             return ins.consumeSystemWindowInsets();
         });
         setContentView(frame);
@@ -434,6 +441,222 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         // v2.1 : les genres des fichiers déjà connus sont lus une fois
         if (getSharedPreferences("spin", MODE_PRIVATE).getInt("libVersion", 0) < 2 && !Library.folders(this).isEmpty()) rescan();
         Servers.refresh(this, false, library::indexChanged);
+    }
+
+    // ---------- deux écrans (deux-ecrans.md) : le vinyle en haut, tout ce qui se touche en bas ----------
+    private DualScreen dual;
+    /** Les commandes, la bibliothèque et les feuilles sont dans la fenêtre du bas. */
+    private boolean two;
+    private boolean started, resumed;
+    private FrameLayout frame;
+    /** Contenu de la fenêtre du bas, sa couche de feuilles et le champ du haut : créés au premier passage à deux écrans. */
+    private DualScreen.Floor floor;
+    private SheetLayer sheets;
+    private TopField topField;
+    private int floorTop, floorBottom;
+    /** Dernier dialogue ouvert avec un seul écran. */
+    private Dialog lastDialog;
+
+    /** Cadre de l'activité ; avec deux écrans, il donne au disque un carré du plus petit côté, au centre. */
+    private final class TopFrame extends FrameLayout {
+        TopFrame(android.content.Context c) { super(c); }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            if (two) {
+                int s = Math.min(MeasureSpec.getSize(ws), MeasureSpec.getSize(hs));
+                size(discBox, Math.max(1, s), Math.max(1, s));
+            }
+            super.onMeasure(ws, hs);
+        }
+    }
+
+    private ViewGroup floorView() {
+        if (floor != null) return floor;
+        floor = new DualScreen.Floor(this, dual::focusTop);
+        sheets = new SheetLayer(this);
+        floor.addView(sheets, new FrameLayout.LayoutParams(-1, -1));
+        floor.setOnApplyWindowInsetsListener((v, ins) -> {
+            floorTop = ins.getSystemWindowInsetTop();
+            floorBottom = ins.getSystemWindowInsetBottom();
+            if (two) applyInsets(floorTop, floorBottom);
+            return ins.consumeSystemWindowInsets();
+        });
+        topField = new TopField(this, () -> sheets.setCover(topField.covers() ? () -> topField.close(false) : null));
+        frame.addView(topField, new FrameLayout.LayoutParams(-1, -1));
+        return floor;
+    }
+
+    private void applyInsets(int top, int bottom) {
+        playerRoot.setPadding(0, top + dp(4), 0, bottom);
+        fxSheet.setPadding(dp(16), dp(8), dp(16), bottom + dp(16));
+        library.setInsets(top, bottom);
+        if (two) sheets.setInsetBottom(bottom);
+        else backdrop.setInsetTop(top);
+    }
+
+    /** Déplace les vues d'une fenêtre à l'autre, sans rien recréer : même page, même défilement, même musique. */
+    private void setTwoScreens(boolean on) {
+        if (on == two) return;
+        settle();
+        if (on) {
+            if (lastDialog != null && lastDialog.isShowing()) lastDialog.dismiss();
+        } else {
+            topField.drop();
+            sheets.clear();
+        }
+        lastDialog = null;
+        two = on;
+
+        LinearLayout root = (LinearLayout) playerRoot;
+        ViewGroup from = on ? frame : floor, to = on ? floor : frame;
+        for (View v : new View[]{playerRoot, scrim, fxSheet, library}) from.removeView(v);
+        ((ViewGroup) discBox.getParent()).removeView(discBox);
+        ((ViewGroup) nextRow.getParent()).removeView(nextRow);
+        FrameLayout slot = (FrameLayout) stateRow;
+        if (on) {
+            frame.addView(discBox, frame.indexOfChild(backdrop) + 1, new FrameLayout.LayoutParams(1, 1, Gravity.CENTER));
+            slot.addView(nextRow, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL));
+            for (View v : new View[]{discBox, disc}) v.setVisibility(View.VISIBLE);
+            cornerLib.setVisibility(View.GONE);
+            cornerMore.setVisibility(View.GONE);
+        } else {
+            LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-1, 0);
+            dl.gravity = Gravity.CENTER_HORIZONTAL;
+            root.addView(discBox, root.indexOfChild(spaceTop) + 1, dl);
+            LinearLayout.LayoutParams nrl = new LinearLayout.LayoutParams(-1, -2);
+            nrl.setMargins(dp(28), 0, dp(28), 0);
+            root.addView(nextRow, root.indexOfChild(spaceBottom), nrl);
+            // ce que la disposition du bas a changé et que applyLayout ne règle pas
+            slot.getLayoutParams().height = -2;
+            chipRow.setVisibility(View.VISIBLE);
+            ((LinearLayout.LayoutParams) ((View) playBtn.getParent()).getLayoutParams()).topMargin = -dp(PlayButton.HALO);
+        }
+        int slotGravity = on ? Gravity.CENTER_VERTICAL : Gravity.NO_GRAVITY;
+        for (View v : new View[]{endRow, banner}) ((FrameLayout.LayoutParams) v.getLayoutParams()).gravity = slotGravity;
+        // en bas, la couleur du son passe au-dessus de la bibliothèque ; les feuilles restent tout au-dessus
+        int at = 0;
+        for (View v : on ? new View[]{playerRoot, library, scrim, fxSheet} : new View[]{playerRoot, scrim, fxSheet, library})
+            to.addView(v, on ? at++ : -1, v == fxSheet ? new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM) : new FrameLayout.LayoutParams(-1, -1));
+
+        banner.setLow(on);
+        backdrop.setBare(on);
+        library.setTwoScreens(on);
+        layoutStep = -1;   // la colonne refait sa disposition
+        lowStep = -1;
+        applyInsets(on ? floorTop : insetTop, on ? floorBottom : insetBottom);
+        showPlayer(!libraryOpen);
+        refreshStates();
+
+        setRequestedOrientation(on ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        hideBars(on);
+        frame.requestLayout();
+        frame.requestApplyInsets();
+        // une autorisation est demandée par-dessus : la suite dépend de l'écran du bas
+        if (started && !resumed) { if (on) wake(); else sleep(); }
+    }
+
+    /** Mène à leur terme les animations en cours avant de déplacer les vues. */
+    private void settle() {
+        disc.stopSpin();
+        for (View v : new View[]{library, scrim, fxSheet, infoBlock, nextRow, nextText, endRow, stateView}) {
+            v.animate().cancel();
+            v.setAlpha(1f);
+            v.setTranslationY(0);
+        }
+        nextRow.setTag(null);
+        nextRow.setVisibility(View.INVISIBLE);
+        nextText.setText(upNextText != null ? upNextText : "");
+        endRow.setTag(null);
+        endRow.setVisibility(View.INVISIBLE);
+        if (stateText != null) stateView.setText(stateText);
+        // couleur du son ouverte depuis la bibliothèque : les deux tiennent ensemble en bas ; en haut, elle se ferme
+        if (fxBackToLibrary) { fxBackToLibrary = false; libraryOpen = true; }
+        if (two) fxOpen = false;
+        setShown(scrim, fxOpen);
+        setShown(fxSheet, fxOpen);
+        setShown(library, libraryOpen);
+    }
+
+    /** Écran du haut sans barres du système : elles reviennent en glissant depuis le bord. */
+    @SuppressWarnings("deprecation")
+    private void hideBars(boolean on) {
+        View decor = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c = decor.getWindowInsetsController();
+            if (c == null) return;
+            c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            if (on) c.hide(android.view.WindowInsets.Type.systemBars());
+            else c.show(android.view.WindowInsets.Type.systemBars());
+            return;
+        }
+        int f = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+        int cur = decor.getSystemUiVisibility();
+        decor.setSystemUiVisibility(on ? cur | f : cur & ~f);
+    }
+
+    @Override public SheetLayer sheets() {
+        if (!two) return null;
+        topField.close(false);   // un menu ouvert depuis les résultats : la saisie est finie
+        return sheets;
+    }
+
+    @Override public void opened(Dialog d) { lastDialog = d; }
+
+    @Override public void input(TopField.Ask a) {
+        if (!two) return;
+        dual.focusTop();
+        topField.open(a);
+    }
+
+    @Override public void closeInput() { if (two) topField.close(false); }
+
+    /** Étape de repli des commandes du bas (§4) : 0 normale, 6 la plus serrée ; -1 à refaire. */
+    private int lowStep = -1;
+    /** Le bandeau ou la fin de file occupent l'emplacement réservé ; le bandeau seul. */
+    private boolean slotBusy, slotBanner;
+
+    /**
+     * Commandes de l'écran du bas : l'emplacement sous l'artiste a une hauteur fixe, rien ne bouge quand son
+     * contenu change ; si la hauteur manque (police, barres), on replie dans l'ordre jusqu'à ce que tout tienne.
+     */
+    private void applyLow(int k) {
+        int gap = k >= 1 ? 0 : dp(8);
+        lowStep = k;
+        compactTop = false;
+        setShown(topBar, true);
+        setShown(spaceBottom, false);
+        stateView.animate().cancel();
+        stateView.setAlpha(1f);
+        stateView.setText(stateText != null ? stateText : "");
+        stateView.setVisibility(k >= 5 ? View.GONE : stateText != null ? View.VISIBLE : View.INVISIBLE);
+        setArtistLine();
+        infoBlock.setPadding(dp(28), 0, dp(28), 0);
+        setShown(chipRow, k < 6 || !slotBanner);
+        stateRow.getLayoutParams().height = Math.max(dp(60), banner.lowHeight());
+        setShown(stateRow, k < 4 || slotBusy);
+        float lh = wave.timeLineHeight();
+        LinearLayout.LayoutParams wl = (LinearLayout.LayoutParams) wave.getLayoutParams();
+        wl.height = k >= 2 ? Math.max(dp(48), Math.round(lh) + dp(34)) : Math.max(dp(72), Math.round(2 * lh) + dp(24));
+        wl.topMargin = gap;
+        boolean small = k >= 3;
+        int pb = dp(small ? 72 : 80) + 2 * dp(PlayButton.HALO), pad = dp(PlayButton.HALO) + (small ? 0 : dp(4));
+        size(playBtn, pb, pb);
+        size(prevBtn, 0, dp(56));
+        size(nextBtn, 0, dp(56));
+        size(shufBtn, 0, dp(48));
+        size(repBtn, 0, dp(48));
+        View tr = (View) playBtn.getParent();
+        tr.setPadding(dp(16), pad, dp(16), pad);
+        ((LinearLayout.LayoutParams) tr.getLayoutParams()).topMargin = gap - dp(PlayButton.HALO);
+        LinearLayout.LayoutParams bl = (LinearLayout.LayoutParams) bottomRow.getLayoutParams();
+        bl.topMargin = gap;
+        bl.bottomMargin = dp(8);
+        for (IconButton ib : bottomKeys) size(ib, dp(48), dp(48));
+    }
+
+    /** « À suivre » a sa place : elle n'apparaît que s'il y a un morceau après. */
+    private boolean nextShown() {
+        return upNextText != null && (two ? lowStep >= 0 && lowStep < 4 && !slotBusy : layoutStep == 1);
     }
 
     /** L'accent glisse en douceur vers la couleur de la nouvelle pochette. */
@@ -459,6 +682,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         disc.invalidate();
         playBtn.invalidate();
         backdrop.invalidate();
+        if (two) floor.refresh();
         for (IconButton ib : new IconButton[]{shufBtn, repBtn, revBtn, fxBtn}) ib.invalidate();
     }
 
@@ -650,11 +874,12 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
             boolean first = stateText == null;
             stateText = s;
             stateView.animate().cancel();
-            if (s == null || compactTop) {
+            boolean hidden = compactTop || two && lowStep >= 5;
+            if (s == null || hidden) {
                 // sans morceau : masquée, place gardée ; disposition compacte : pas d'étiquette du tout
                 stateView.setText(s != null ? s : "");
                 stateView.setAlpha(1f);
-                stateView.setVisibility(compactTop ? View.GONE : View.INVISIBLE);
+                stateView.setVisibility(hidden ? View.GONE : View.INVISIBLE);
             } else if (first || stateView.getVisibility() != View.VISIBLE) {
                 stateView.setText(s);
                 stateView.setAlpha(1f);
@@ -670,7 +895,16 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         // sous la ligne artiste : les actions de fin de file, ou le bandeau ; la colonne refait sa disposition
         // (la place vient d'abord de la place en trop au-dessus du disque)
         fade(endRow, ended && !bannerUp);
-        setShown(stateRow, ended || bannerUp);
+        if (two) {
+            // emplacement réservé : rien ne bouge, sauf si la place manque au point qu'il n'existe plus à vide
+            boolean busy = ended || bannerUp;
+            if (busy != slotBusy || bannerUp != slotBanner) {
+                slotBusy = busy;
+                slotBanner = bannerUp;
+                if (lowStep >= 4) { lowStep = -1; playerRoot.requestLayout(); }
+            }
+            fade(nextRow, nextShown());
+        } else setShown(stateRow, ended || bannerUp);
 
         // morceau illisible sauté de lui-même : un mot bref, sans message technique
         int sk = player.skipped;
@@ -783,6 +1017,20 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
 
         PlayerColumn(android.content.Context c) { super(c); }
 
+        /** Écran du bas : première étape où tout tient. */
+        private void measureLow(int ws, int hs) {
+            int w = MeasureSpec.getSize(ws), hh = MeasureSpec.getSize(hs) - getPaddingTop() - getPaddingBottom();
+            if (w != lastW || hh != lastH || lowStep < 0) {
+                lastW = w; lastH = hh;
+                for (int k = 0; k <= 6; k++) {
+                    applyLow(k);
+                    if (others(ws) <= hh) break;
+                }
+                post(() -> { if (two) fade(nextRow, nextShown()); });
+            }
+            super.onMeasure(ws, hs);
+        }
+
         /** Hauteur prise par tout sauf le disque et la place en trop. */
         private int others(int ws) {
             super.onMeasure(ws, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
@@ -790,6 +1038,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         }
 
         @Override protected void onMeasure(int ws, int hs) {
+            if (two) { measureLow(ws, hs); return; }
             int w = MeasureSpec.getSize(ws), hh = MeasureSpec.getSize(hs) - getPaddingTop() - getPaddingBottom();
             boolean st = stateRow.getVisibility() == View.VISIBLE;
             if (w != lastW || hh != lastH || st != lastState || layoutStep < 0) {
@@ -934,7 +1183,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
                 nextText.setText(s);
             }
         }
-        if (layoutStep == 1) fade(nextRow, upNextText != null);
+        if (two || layoutStep == 1) fade(nextRow, nextShown());
     }
 
     // ---------- bibliothèque ----------
@@ -1049,6 +1298,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     }
 
     private boolean playerHidden;
+    /** Bibliothèque ouverte (faux dès qu'elle commence à se fermer). */
+    private boolean libraryOpen;
     private View playerRoot;
 
     /** Lecteur caché sous la bibliothèque ouverte : ni dessin, ni composition. */
@@ -1056,13 +1307,14 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         if (library.getVisibility() != View.VISIBLE) show = true;
         playerHidden = !show;
         int v = show ? View.VISIBLE : View.INVISIBLE;
-        backdrop.setVisibility(v);
+        backdrop.setVisibility(two ? View.VISIBLE : v);   // deux écrans : la bibliothèque ne couvre que le bas
         if (playerRoot != null) playerRoot.setVisibility(v);
         if (show) { disc.invalidate(); backdrop.invalidate(); wave.invalidate(); }
     }
 
     private void revealLibrary() {
         if (library.getVisibility() != View.VISIBLE) {
+            libraryOpen = true;
             library.setVisibility(View.VISIBLE);
             library.setTranslationY(dp(60));
             library.setAlpha(0f);
@@ -1076,6 +1328,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     @Override
     public void close() {
         if (library.getVisibility() != View.VISIBLE) return;
+        libraryOpen = false;
         showPlayer(true);
         library.animate().translationY(dp(60)).alpha(0f).setDuration(200)
                 .setInterpolator(new android.view.animation.AccelerateInterpolator(1.5f))
@@ -1280,8 +1533,24 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     private final KnobView[] fxKnobs = new KnobView[7];
     private final List<TextView> chips = new ArrayList<>();
 
+    private TextView fxFoot;
+
+    /** Panneau des effets ; sur l'écran du bas, le texte d'aide s'efface s'il empêche le reste de tenir. */
+    private final class FxPanel extends LinearLayout {
+        FxPanel(android.content.Context c) { super(c); }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            setShown(fxFoot, true);
+            if (two) {
+                super.onMeasure(ws, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                if (getMeasuredHeight() > MeasureSpec.getSize(hs)) setShown(fxFoot, false);
+            }
+            super.onMeasure(ws, hs);
+        }
+    }
+
     private View buildFxPanel() {
-        LinearLayout pnl = new LinearLayout(this);
+        LinearLayout pnl = new FxPanel(this);
         pnl.setOrientation(LinearLayout.VERTICAL);
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(Style.SURFACE);
@@ -1365,7 +1634,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         k2l.topMargin = dp(8);
         pnl.addView(k2, k2l);
 
-        TextView foot = new TextView(this);
+        TextView foot = fxFoot = new TextView(this);
         foot.setText("Glissez une molette vers le haut ou le bas, double-touchez pour la remettre à zéro. Craquem. : tics et bruit du sillon. Moteur : démarrage et arrêt. Méca : pose du diamant et disque sous le doigt.");
         foot.setTextSize(12);
         foot.setLineSpacing(0, 1.15f);
@@ -1379,9 +1648,12 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
 
     /** Couleur du son ouvert depuis la bibliothèque : le fermer y ramène. */
     private boolean fxBackToLibrary;
+    /** Panneau ouvert (faux dès qu'il commence à se fermer). */
+    private boolean fxOpen;
 
     private void showFx(boolean show) {
         if (show == (fxSheet.getVisibility() == View.VISIBLE)) return;
+        fxOpen = show;
         if (show) {
             refreshChips();
             scrim.setVisibility(View.VISIBLE);
@@ -1440,11 +1712,14 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     public void showMenu() {
         // depuis la bibliothèque, l'entrée « Bibliothèque » n'aurait pas de sens
         boolean inLibrary = library.getVisibility() == View.VISIBLE;
+        // deux écrans : le vrai disque est entièrement visible en haut, la bibliothèque ne se ferme plus avant
+        Runnable seePlayer = () -> { if (!two) close(); };
         new Sheet(this)
                 .title("Spin", "Version " + appVersion())
                 .addIf(!inLibrary, R.drawable.ic_library, "Bibliothèque", null, () -> openLibrary(-1))
                 .add(R.drawable.ic_server, "Sources de musique", sourcesSummary(), () -> openLibrary(LibraryPanel.T_SOURCES))
                 .add(R.drawable.ic_tune, "Couleur du son", "Vinyle, cassette, radio, lo-fi…", () -> {
+                    if (two) { showFx(true); return; }   // en bas, il s'ouvre au-dessus de la bibliothèque
                     // le panneau est sous la bibliothèque : on la ferme d'abord, et on y revient en le fermant
                     fxBackToLibrary = library.getVisibility() == View.VISIBLE;
                     close();
@@ -1452,9 +1727,11 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
                 })
                 .add(R.drawable.ic_dj, "Lancer un DJ", player.dj >= 0 ? "En cours : " + DJ.NAMES[player.dj] : "Il choisit les morceaux pour vous", () -> library.djMenu(player.current()))
                 // réglages d'apparence : la bibliothèque se ferme d'abord, on voit le lecteur pendant l'essai
-                .add(R.drawable.ic_backdrop, "Fond", Style.BACKDROP_NAMES[Style.backdropMode(this)], () -> { close(); showBackdrops(); })
-                .add(R.drawable.ic_album, "Vinyle", Style.VINYL_NAMES[Style.vinylMode(this)], () -> { close(); showVinyls(); })
-                .add(R.drawable.ic_palette, "Couleur d'accent", Style.ACCENT_NAMES[Style.accentMode(this)], () -> { close(); showAccents(); })
+                .add(R.drawable.ic_backdrop, "Fond", Style.BACKDROP_NAMES[Style.backdropMode(this)], () -> { seePlayer.run(); showBackdrops(); })
+                .add(R.drawable.ic_album, "Vinyle", Style.VINYL_NAMES[Style.vinylMode(this)], () -> { seePlayer.run(); showVinyls(); })
+                .add(R.drawable.ic_palette, "Couleur d'accent", Style.ACCENT_NAMES[Style.accentMode(this)], () -> { seePlayer.run(); showAccents(); })
+                .addIf(dual.available(), R.drawable.ic_two_screens, "Deux écrans", two ? "Vinyle en haut, commandes en bas" : "Désactivé",
+                        () -> dual.setWanted(!two))
                 .addIf(BuildConfig.SELF_UPDATE, R.drawable.ic_update, "Rechercher une mise à jour", null, () -> checkUpdates(true))
                 .show();
     }
@@ -1480,6 +1757,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
 
     /** Choix de la matière pour un seul album (depuis la bibliothèque). */
     static void showAlbumVinyl(android.content.Context c, Track t, View refresh) {
+        if (c instanceof MainActivity && ((MainActivity) c).two) refresh = ((MainActivity) c).disc;   // visible en haut
         vinylSheet(c, "Vinyle de « " + t.album + " »", t, refresh, Style.accent).at(1).show();
     }
 
@@ -1583,14 +1861,11 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
 
     private void offerUpdate(Updater.Release r) {
         String notes = r.notes == null ? "" : r.notes.replace("**", "").replace("`", "").trim();
-        if (notes.length() > 600) notes = notes.substring(0, 600) + "…";
-        new AlertDialog.Builder(this)
-                .setTitle("Spin v" + r.version + " est disponible")
-                .setMessage((notes.isEmpty() ? "" : notes + "\n\n") + "Vous avez la v" + appVersion()
-                        + ". Votre bibliothèque et votre file d'attente sont conservées.")
-                .setPositiveButton("Mettre à jour", (d, w) -> startUpdate(r))
-                .setNegativeButton("Plus tard", null)
-                .show();
+        if (!two && notes.length() > 600) notes = notes.substring(0, 600) + "…";
+        Sheet.confirm(this, "Spin v" + r.version + " est disponible",
+                (notes.isEmpty() ? "" : notes + "\n\n") + "Vous avez la v" + appVersion()
+                        + ". Votre bibliothèque et votre file d'attente sont conservées.",
+                R.drawable.ic_update, "Mettre à jour", false, () -> startUpdate(r), "Plus tard");
     }
 
     private void startUpdate(Updater.Release r) {
@@ -1640,6 +1915,12 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
     public void onBackPressed() { handleBack(); }   // Android 12 et avant
 
     private void handleBack() {
+        if (two) {
+            // même effet quel que soit l'écran touché en dernier ; la fenêtre du bas ne se ferme jamais ainsi
+            if (topField.isOpen()) { topField.close(false); return; }
+            if (sheets.isOpen()) { sheets.dismiss(); return; }
+            if (fxOpen) { showFx(false); return; }
+        }
         if (library.getVisibility() == View.VISIBLE) { library.back(); return; }
         if (fxSheet.getVisibility() == View.VISIBLE) { showFx(false); return; }
         // pas de sortie par accident : il faut appuyer deux fois
@@ -1648,28 +1929,72 @@ public class MainActivity extends Activity implements LibraryPanel.Host {
         moveTaskToBack(true); // la musique continue
     }
 
+    /** À l'écran : la sortie audio est prête et l'horloge du lecteur tourne. */
+    private void wake() {
+        visible = true;
+        engine.startOutput();
+        h.removeCallbacks(tick);
+        h.post(tick);
+    }
+
+    /** Hors de l'écran : l'horloge s'arrête ; en pause et sans service, on libère la sortie audio. */
+    private void sleep() {
+        visible = false;
+        h.removeCallbacks(tick);
+        if (isChangingConfigurations()) return;
+        if (!player.playing() && !PlaybackService.running) engine.shutdown();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        started = true;
+        dual.start();
+        if (two) wake();   // deux écrans : l'horloge tourne de onStart à onStop, même en pause
+        // écran du bas attendu mais refusé : retour au portrait demandé dans onCreate
+        else if (getRequestedOrientation() != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        dual.configured();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
-        visible = true;
-        engine.startOutput();
+        resumed = true;
+        wake();
         library.onResume();
         if (pendingUpdate != null && getPackageManager().canRequestPackageInstalls()) {
             Updater.Release r = pendingUpdate;
             pendingUpdate = null;
             startUpdate(r);
         }
-        h.post(tick);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        visible = false;
-        h.removeCallbacks(tick);
+        resumed = false;
         player.save();
-        if (isChangingConfigurations()) return;
-        // en pause et sans service : on libère la sortie audio
-        if (!player.playing() && !PlaybackService.running) engine.shutdown();
+        if (!two) sleep();   // deux écrans : une simple demande d'autorisation n'arrête rien en bas
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        started = false;
+        if (two) sleep();
+        dual.stop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        h.removeCallbacks(tick);
+        dual.stop();
     }
 }

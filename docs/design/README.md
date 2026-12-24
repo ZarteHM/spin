@@ -22,6 +22,7 @@ Une spec par écran ou fonctionnalité, écrite par le sous-agent designer : `<n
 | `listes-serveurs.md` | 30 | listes Jellyfin / Plex présentées comme des listes Spin (lecture seule) |
 | `android-auto.md` | 32, 33, 34 | parcourir et piloter Spin depuis la voiture (Android Auto) : arborescence, actions, voix, messages |
 | `son-vinyle.md` | 37, 38 | bruits de vraie platine gravés dans le sillon, doigt sur le disque, préréglages vinyle, rotation affichée à 100°/s |
+| `deux-ecrans.md` | 39, 40, 41 | consoles à deux écrans (AYN Thor) : vinyle en haut, commandes et bibliothèque en bas, saisie en haut |
 
 ## Éléments communs (définis une fois, réutilisés)
 
@@ -31,7 +32,9 @@ Une spec par écran ou fonctionnalité, écrite par le sous-agent designer : `<n
 - `ErrorBanner` (lecteur) et `StatusStrip` (bibliothèque) : `lecteur-etats.md` §A5 et §C2.
 - `Sheet.live()` (feuille d'aperçu sans voile) : `lecteur-reglages.md` §3.
 - `UndoBar` (bandeau d'annulation) : `navigation-mineurs.md` N-E15.
-- Nouvelles icônes 24 dp : `ic_collapse`, `ic_backdrop`, `ic_lights`, `ic_fluid`, `ic_info` ; `ic_shuffle_on`, `ic_repeat_on` (`android-auto.md`).
+- Nouvelles icônes 24 dp : `ic_collapse`, `ic_backdrop`, `ic_lights`, `ic_fluid`, `ic_info` ; `ic_shuffle_on`, `ic_repeat_on` (`android-auto.md`) ;
+  `ic_two_screens` (`deux-ecrans.md`).
+- Champ du haut (saisie de texte à deux écrans) : `deux-ecrans.md` §6.
 
 ## Ordre conseillé entre les specs
 

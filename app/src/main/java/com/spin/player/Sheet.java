@@ -1,5 +1,6 @@
 package com.spin.player;
 
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Canvas;
@@ -26,6 +27,7 @@ import java.util.List;
 /**
  * Menu qui monte du bas de l'écran : un en-tête (pochette, titre) puis des actions avec icônes.
  * Sheet.live() : feuille d'aperçu sans voile, avec une rangée de vignettes, qui reste ouverte.
+ * Avec deux écrans, les mêmes feuilles sont posées dans la fenêtre du bas (SheetLayer) au lieu d'un Dialog.
  */
 final class Sheet {
     static final class Item {
@@ -39,10 +41,40 @@ final class Sheet {
         Item(int icon, String title, String sub, Runnable run) { this.icon = icon; this.title = title; this.sub = sub; this.run = run; }
     }
 
+    /** L'activité : dit où se posent les feuilles. */
+    interface Stage {
+        /** Couche des feuilles de l'écran du bas, ou null avec un seul écran. */
+        SheetLayer sheets();
+        /** Dernier dialogue ouvert avec un seul écran : fermé si l'écran du bas arrive. */
+        void opened(Dialog d);
+    }
+
+    private static SheetLayer low(Context c) { return c instanceof Stage ? ((Stage) c).sheets() : null; }
+    static void opened(Context c, Dialog d) { if (c instanceof Stage) ((Stage) c).opened(d); }
+
+    /**
+     * Confirmation ou message : le dialogue habituel avec un seul écran, une feuille en bas avec deux.
+     * no nul : un simple message à fermer ; danger : l'action détruit.
+     */
+    static void confirm(Context c, String title, String message, int icon, String yes, boolean danger, Runnable run, String no) {
+        if (low(c) == null) {
+            AlertDialog.Builder b = new AlertDialog.Builder(c).setTitle(title).setMessage(message)
+                    .setPositiveButton(yes, run == null ? null : (dl, w) -> run.run());
+            if (no != null) b.setNegativeButton(no, null);
+            opened(c, b.show());
+            return;
+        }
+        Sheet sh = new Sheet(c).title(title, null);
+        sh.message = message;
+        if (danger) sh.danger(icon, yes, null, run); else sh.add(icon, yes, run);
+        if (no != null) sh.add(R.drawable.ic_close, no, null);
+        sh.show();
+    }
+
     private final Context c;
     private final float d;
     private final List<Item> items = new ArrayList<>();
-    private String title, subtitle;
+    private String title, subtitle, message;
     private android.graphics.Bitmap art;
 
     Sheet(Context c) {
@@ -73,8 +105,8 @@ final class Sheet {
     private int dp(float v) { return Math.round(v * d); }
 
     void show() {
-        Dialog dlg = new Dialog(c);
-        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        SheetLayer low = low(c);
+        Runnable[] shut = new Runnable[1];   // ferme la feuille, où qu'elle soit
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
@@ -121,7 +153,7 @@ final class Sheet {
                 s.setTextSize(14);
                 s.setTextColor(Style.TEXT2);
                 // sans pochette (confirmations), la phrase peut tenir sur plusieurs lignes
-                s.setMaxLines(art != null ? 1 : 4);
+                s.setMaxLines(art != null ? 1 : low != null ? 12 : 4);
                 s.setEllipsize(TextUtils.TruncateAt.END);
                 tx.addView(s);
             }
@@ -132,6 +164,20 @@ final class Sheet {
             LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
             ll.setMargins(dp(16), 0, dp(16), dp(6));
             box.addView(line, ll);
+        }
+
+        if (message != null) {
+            // le message entier ; long (notes de mise à jour), il défile et les boutons restent visibles
+            TextView m = new TextView(c);
+            m.setText(message);
+            m.setTextSize(14);
+            m.setLineSpacing(0, 1.15f);
+            m.setTextColor(Style.TEXT2);
+            m.setPadding(dp(16), dp(6), dp(16), dp(10));
+            ScrollView ms = new ScrollView(c);
+            ms.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            ms.addView(m);
+            box.addView(ms, new LinearLayout.LayoutParams(-1, -2, 1));
         }
 
         LinearLayout list = new LinearLayout(c);
@@ -179,7 +225,7 @@ final class Sheet {
             }
             row.addView(tx, new LinearLayout.LayoutParams(0, -2, 1));
             row.setOnClickListener(v -> {
-                dlg.dismiss();
+                shut[0].run();
                 if (it.run != null) it.run.run();
             });
             list.addView(row, new LinearLayout.LayoutParams(-1, -2));
@@ -189,6 +235,10 @@ final class Sheet {
         sv.addView(list);
         box.addView(sv, new LinearLayout.LayoutParams(-1, -2));
 
+        if (low != null) { shut[0] = low.show(box); return; }
+        Dialog dlg = new Dialog(c);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        shut[0] = dlg::dismiss;
         dlg.setContentView(box);
         Window w = dlg.getWindow();
         if (w != null) {
@@ -201,6 +251,7 @@ final class Sheet {
             w.setNavigationBarColor(Style.SURFACE);
         }
         dlg.show();
+        opened(c, dlg);
     }
 
     // ---------- feuille d'aperçu ----------
@@ -252,9 +303,8 @@ final class Sheet {
         Live tiles(Tiles t) { tiles = t; return this; }
 
         void show() {
-            Dialog dlg = new Dialog(c);
-            dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
-            DragBox box = new DragBox(c, dlg);
+            Runnable[] shut = new Runnable[1];
+            DragBox box = new DragBox(c, () -> shut[0].run());
             box.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Style.SURFACE);
@@ -289,7 +339,7 @@ final class Sheet {
             ok.setTextColor(Style.accentInk);
             ok.setGravity(Gravity.CENTER);
             ok.setBackground(Style.ripple(null, dp(12)));
-            ok.setOnClickListener(v -> dlg.dismiss());
+            ok.setOnClickListener(v -> shut[0].run());
             head.addView(ok, new LinearLayout.LayoutParams(dp(64), dp(48)));
             box.addView(head, new LinearLayout.LayoutParams(-1, -2));
 
@@ -335,6 +385,11 @@ final class Sheet {
             box.addView(hs, new LinearLayout.LayoutParams(-1, -2));
             fillRow();
 
+            SheetLayer low = low(c);
+            if (low != null) { shut[0] = low.show(box); return; }
+            Dialog dlg = new Dialog(c);
+            dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+            shut[0] = dlg::dismiss;
             dlg.setContentView(box);
             dlg.setCanceledOnTouchOutside(true);
             Window w = dlg.getWindow();
@@ -349,6 +404,7 @@ final class Sheet {
                 w.setNavigationBarColor(Style.SURFACE);
             }
             dlg.show();
+            opened(c, dlg);
         }
 
         private void paintSegments() {
@@ -491,14 +547,14 @@ final class Sheet {
 
     /** Feuille qu'on referme en la glissant vers le bas de plus de 64 dp. */
     private static final class DragBox extends LinearLayout {
-        private final Dialog dlg;
+        private final Runnable shut;
         private final int slop;
         private float x0, y0;
         private boolean dragging;
 
-        DragBox(Context c, Dialog dlg) {
+        DragBox(Context c, Runnable shut) {
             super(c);
-            this.dlg = dlg;
+            this.shut = shut;
             slop = android.view.ViewConfiguration.get(c).getScaledTouchSlop();
         }
 
@@ -525,7 +581,7 @@ final class Sheet {
                     return true;
                 }
                 case MotionEvent.ACTION_UP:
-                    if (dragging && e.getRawY() - y0 > 64 * getResources().getDisplayMetrics().density) { dlg.dismiss(); return true; }
+                    if (dragging && e.getRawY() - y0 > 64 * getResources().getDisplayMetrics().density) { shut.run(); return true; }
                     // fall through
                 case MotionEvent.ACTION_CANCEL:
                     dragging = false;
