@@ -123,6 +123,8 @@ final class LibraryPanel extends LinearLayout {
         String key;
         /** Défilement gardé quand on empile une page par-dessus. */
         int pos, off;
+        /** Recherche en cours quand on a empilé une page par-dessus (null : aucune) ; pos compte dans ses résultats. */
+        String query;
         /** Le ⋮ du haut : actions de cette page (null : menu de Spin) et sa description TalkBack. */
         Runnable menu;
         String menuDesc;
@@ -156,10 +158,10 @@ final class LibraryPanel extends LinearLayout {
         kept = false;
         Row at = rowAt(shown, first);
         Row[] under = new Row[stack.size()];
-        for (int i = 0; i < under.length - 1; i++) under[i] = rowAt(lines(stack.get(i), ""), stack.get(i).pos);
+        for (int i = 0; i < under.length - 1; i++) under[i] = rowAt(lines(stack.get(i), sought(stack.get(i))), stack.get(i).pos);
         two = on;
         typing = false;
-        for (int i = 0; i < under.length - 1; i++) stack.get(i).pos = lineOf(lines(stack.get(i), ""), under[i], stack.get(i).pos);
+        for (int i = 0; i < under.length - 1; i++) stack.get(i).pos = lineOf(lines(stack.get(i), sought(stack.get(i))), under[i], stack.get(i).pos);
         fieldMode(search, this::openSearchField);
         for (Page p : stack) if (p.form != null) for (EditText e : fields(p.form)) {
             fieldMode(e, () -> openField(e));
@@ -191,6 +193,9 @@ final class LibraryPanel extends LinearLayout {
         View v0 = list.getChildAt(0);
         return v0 == null ? 0 : v0.getTop() - list.getPaddingTop();
     }
+
+    /** Recherche gardée d'une page empilée dessous, prête pour lines(). */
+    private static String sought(Page p) { return p.query == null ? "" : fold(p.query.trim()); }
 
     /** Première case de la ligne i, pour la retrouver quand le nombre de colonnes change. */
     private static Row rowAt(List<Object> lines, int i) {
@@ -564,6 +569,8 @@ final class LibraryPanel extends LinearLayout {
             Page under = top();
             under.pos = list.getFirstVisiblePosition();
             under.off = topOffset();
+            String q = searchBox.getVisibility() == VISIBLE ? search.getText().toString() : "";
+            under.query = q.trim().isEmpty() ? null : q;
         }
         stack.add(p);
         if (stack.size() > MAX_DEPTH) stack.remove(1);
@@ -586,6 +593,13 @@ final class LibraryPanel extends LinearLayout {
             Page p = top();
             if (p.reload != null) p.reload.run();
             if (p.root) syncPlaylistRows(p.rows);
+            if (p.query != null) {   // page ouverte depuis une recherche : on la retrouve, sans rouvrir le clavier
+                searchBox.setVisibility(VISIBLE);
+                searchBtn.setActive(true);
+                search.setText(p.query);
+                search.setSelection(search.length());
+                p.query = null;
+            }
             render();
             list.setSelectionFromTop(p.pos, p.off);
             return true;
@@ -606,12 +620,12 @@ final class LibraryPanel extends LinearLayout {
             int topY = topOffset();
             stack.clear();
             stack.add(rootPage(tab));
-            render();
+            render(false);
             list.setSelectionFromTop(first, topY);
             return;
         }
         Page p = top();
-        if (p.reload != null) { p.reload.run(); render(); }
+        if (p.reload != null) { p.reload.run(); render(false); }
     }
 
     /** Appelé régulièrement : mini-lecteur et file d'attente suivent la lecture. */
@@ -642,7 +656,10 @@ final class LibraryPanel extends LinearLayout {
         }
     }
 
-    private void render() {
+    private void render() { render(true); }
+
+    /** fresh : la page change (sinon la même est mise à jour, sans refaire ses lignes). */
+    private void render(boolean fresh) {
         Page p = top();
         boolean nested = !p.root || tab == T_SOURCES;
         title.setText(p.title);
@@ -674,9 +691,9 @@ final class LibraryPanel extends LinearLayout {
         updateViewBtn();
         searchBtn.setVisibility(tab == T_SOURCES ? GONE : VISIBLE);
         list.setVisibility(VISIBLE);
-        // écran du bas : la page s'ouvre toujours en haut (la liste change de hauteur avec les onglets, et ses
-        // anciennes lignes la ramèneraient à leur défilement) : « Lire » doit être visible
-        if (two) list.setAdapter(adapter);
+        // la liste change de hauteur avec les onglets : Android la ramènerait alors au défilement de ses anciennes
+        // lignes. On les retire : une page s'ouvre en haut, et Retour retrouve sa place
+        if (two || fresh) list.setAdapter(adapter);
         filter();
         list.setSelection(0);
     }

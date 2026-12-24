@@ -87,6 +87,8 @@ public class BackdropView extends View {
     /** Haut du bloc titre (px, dans les coordonnées du fond) : le voile du milieu s'y cale. */
     void setContentTop(int t) { if (t != contentTop) { contentTop = t; invalidate(); } }
 
+    int contentTop() { return contentTop; }
+
     public void setImage(Bitmap b, int[] palette) {
         int[] np = palette != null ? palette : new int[]{0, 0, 0};
         boolean same = b == cur && np[0] == pal[0] && np[1] == pal[1] && np[2] == pal[2];

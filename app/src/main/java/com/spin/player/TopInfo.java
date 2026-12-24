@@ -158,6 +158,13 @@ final class TopInfo extends FrameLayout {
         animate().alpha(on ? 0f : 1f).setDuration(150).start();
     }
 
+    /** Montrées tout de suite, sans fondu (changement d'écran). */
+    void uncover() {
+        covered = false;
+        animate().cancel();
+        setAlpha(1f);
+    }
+
     private void applyAll() {
         boolean on = say.title != null;
         put(title, on ? say.title : "Rien en lecture");

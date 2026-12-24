@@ -28,6 +28,9 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
   Préférez le haut-parleur ou un casque filaire : le Bluetooth ajoute du retard.
   Rendu entièrement dessiné par l'app (aucune image tierce) : sillons, plages entre les morceaux, reflets fixes
   qui ne tournent pas avec le disque.
+- **Paroles** : elles avancent avec la musique, même quand on scratche ; touchez une ligne pour vous y placer. Elles viennent
+  d'un fichier .lrc, du morceau lui-même, de Jellyfin ou de Plex, et, si vous l'acceptez, de LRCLIB. Celles trouvées en ligne restent
+  sur le téléphone.
 - **Un vinyle par album** : menu ⋮ › Vinyle › « Cet album seulement », ou appui long sur un album dans
   la bibliothèque › « Vinyle de cet album ».
 - **Essayer sans refermer** : Vinyle, Fond et Couleur d'accent s'ouvrent dans une feuille basse, sans voile,

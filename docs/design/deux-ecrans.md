@@ -58,6 +58,7 @@ le bord). Aligné à gauche, centré en hauteur sur le disque, sans cadre ni ic�
 - Qualité pas encore connue, rien à suivre : place gardée, pour que rien ne bouge pendant le morceau.
 - **Grande police** : tant que le bloc dépasse 428 dp, dans l'ordre : 1. titre limité à 48 dp et 2 lignes ; 2. album sur
   1 ligne ; 3. artiste suivant masqué ; 4. qualité et source masquées ; 5. « À suivre » masqué. À 200 %, on s'arrête à l'étape 4.
+- **Paroles affichées** : elles prennent la place de ce bloc, et leurs lignes se touchent (`paroles.md`).
 - **Rien n'est touchable** dans ce bloc (tout l'est déjà en bas). TalkBack le lit comme un seul élément.
 - **Changement de morceau** : le bloc s'efface en 100 ms, change, revient en 100 ms, sans glisser. État, qualité ou
   « À suivre » qui change seul : même fondu, sur sa ligne. Le disque n'est ni redimensionné ni remis en page.

@@ -274,6 +274,37 @@ final class Jellyfin {
         return t;
     }
 
+    /** Paroles d'un morceau (texte LRC ou simple), null si le serveur n'en a pas ; exception s'il ne répond pas. */
+    static String lyrics(Context c, String itemId) throws IOException, JSONException {
+        String token = sp(c).getString("jfToken", null);
+        if (token == null) throw new IOException("pas connecté");
+        HttpURLConnection h = open(server(c) + "/Audio/" + enc(itemId) + "/Lyrics", auth(c, token));
+        h.setInstanceFollowRedirects(false);   // le jeton ne va qu'au serveur choisi
+        try {
+            int code = h.getResponseCode();
+            // 404 : pas de paroles, ou serveur trop ancien pour cette route
+            if (code == 404 || code == 400 || code == 405 || code == 501) return null;
+            if (code != 200) throw new IOException("le serveur a répondu " + code);
+            return lyricsText(new JSONObject(LrcLib.body(h.getInputStream(), 4 * Lyrics.MAX_BYTES, 20_000)));
+        } finally { h.disconnect(); }
+    }
+
+    /** Lignes {Text, Start} ; Start en ticks de 100 ns, absent pour un texte simple. */
+    static String lyricsText(JSONObject o) {
+        JSONArray a = o.optJSONArray(o.has("Lyrics") ? "Lyrics" : "lyrics");
+        if (a == null) return null;
+        StringBuilder timed = new StringBuilder(), plain = new StringBuilder();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject l = a.optJSONObject(i);
+            if (l == null) continue;
+            String kt = l.has("Text") ? "Text" : "text", ks = l.has("Start") ? "Start" : "start";
+            String s = l.isNull(kt) ? "" : l.optString(kt, "");
+            plain.append(s).append('\n');
+            if (!l.isNull(ks)) Lyrics.stamp(timed, l.optLong(ks) / 10_000, s);
+        }
+        return Lyrics.parse(timed.toString()) != null ? timed.toString() : plain.toString().trim().isEmpty() ? null : plain.toString();
+    }
+
     static String streamUrl(Context c, Track t) {
         return server(c) + "/Audio/" + t.ref + "/stream?static=true&ApiKey=" + sp(c).getString("jfToken", "");
     }

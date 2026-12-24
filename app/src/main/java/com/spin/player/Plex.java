@@ -484,6 +484,77 @@ final class Plex {
         }
     }
 
+    /**
+     * Paroles d'un morceau : flux de type 4 de sa fiche, puis le contenu de sa clé. Cette route n'est pas décrite par
+     * Plex : au mieux. null si le serveur n'en a pas ; exception s'il ne répond pas.
+     */
+    static String lyrics(Context c, String ratingKey) throws IOException, JSONException {
+        String key = lyricsKey(new JSONObject(small(c, "/library/metadata/" + Uri.encode(ratingKey))));
+        if (key == null) return null;
+        return lyricsText(small(c, key));
+    }
+
+    private static String small(Context c, String path) throws IOException {
+        if (!connected(c)) throw new IOException("pas connecté");
+        HttpURLConnection h = open(c, server(c) + path, token(c), 8000);
+        h.setInstanceFollowRedirects(false);   // le jeton ne va qu'au serveur choisi
+        try {
+            int code = h.getResponseCode();
+            if (code != 200) throw new IOException("le serveur a répondu " + code);
+            return LrcLib.body(h.getInputStream(), 4 * Lyrics.MAX_BYTES, 20_000);
+        } finally { h.disconnect(); }
+    }
+
+    /** Clé du flux de paroles, de préférence synchronisé ; seulement un chemin du serveur, jamais une autre adresse. */
+    static String lyricsKey(JSONObject o) {
+        JSONObject mc = o.optJSONObject("MediaContainer");
+        String found = null;
+        if (mc != null) for (JSONObject m : metadata(mc)) {
+            JSONArray media = m.optJSONArray("Media");
+            for (int i = 0; media != null && i < media.length(); i++) {
+                JSONObject md = media.optJSONObject(i);
+                JSONArray parts = md == null ? null : md.optJSONArray("Part");
+                for (int j = 0; parts != null && j < parts.length(); j++) {
+                    JSONObject part = parts.optJSONObject(j);
+                    JSONArray st = part == null ? null : part.optJSONArray("Stream");
+                    for (int k = 0; st != null && k < st.length(); k++) {
+                        JSONObject s = st.optJSONObject(k);
+                        if (s == null || s.optInt("streamType") != 4) continue;
+                        String key = s.optString("key", "");
+                        if (!key.startsWith("/") || key.startsWith("//")) continue;
+                        if (s.optBoolean("timed") || "lrc".equalsIgnoreCase(s.optString("format"))) return key;
+                        if (found == null) found = key;
+                    }
+                }
+            }
+        }
+        return found;
+    }
+
+    /** Fichier .lrc ou .txt tel quel, ou lignes en JSON (Lyrics › Line › Span). */
+    static String lyricsText(String body) {
+        String b = body.trim();
+        if (b.isEmpty() || b.startsWith("<")) return null;
+        if (!b.startsWith("{")) return body;
+        try {
+            JSONObject mc = new JSONObject(b).optJSONObject("MediaContainer");
+            JSONArray ly = mc == null ? null : mc.optJSONArray("Lyrics");
+            JSONArray lines = ly == null || ly.optJSONObject(0) == null ? null : ly.optJSONObject(0).optJSONArray("Line");
+            if (lines == null) return null;
+            StringBuilder timed = new StringBuilder(), plain = new StringBuilder();
+            for (int i = 0; i < lines.length(); i++) {
+                JSONObject l = lines.optJSONObject(i);
+                if (l == null) continue;
+                StringBuilder s = new StringBuilder();
+                JSONArray sp = l.optJSONArray("Span");
+                for (int k = 0; sp != null && k < sp.length(); k++) if (sp.optJSONObject(k) != null) s.append(sp.optJSONObject(k).optString("text"));
+                plain.append(s).append('\n');
+                if (l.has("startOffset")) Lyrics.stamp(timed, l.optLong("startOffset"), s.toString());
+            }
+            return Lyrics.parse(timed.toString()) != null ? timed.toString() : plain.toString().trim().isEmpty() ? null : plain.toString();
+        } catch (JSONException e) { return null; }
+    }
+
     static String streamUrl(Context c, Track t) {
         return server(c) + t.path + (t.path.contains("?") ? "&" : "?") + "X-Plex-Token=" + Uri.encode(token(c));
     }

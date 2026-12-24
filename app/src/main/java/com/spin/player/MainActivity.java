@@ -42,7 +42,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
     private DiscView disc;
     private WaveSeekView wave;
     private PlayButton playBtn;
-    private IconButton shufBtn, repBtn, revBtn, fxBtn, queueBtn, prevBtn, nextBtn;
+    private IconButton shufBtn, repBtn, revBtn, lyBtn, fxBtn, queueBtn, prevBtn, nextBtn;
     private TextView titleView, artistView, contextView, speedPill;
     private View fxSheet, scrim;
     private LibraryPanel library;
@@ -57,6 +57,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
             refreshNowPlaying();
             refreshStates();
             refreshKeys();
+            refreshLyrics();
             // la bibliothèque couvre le lecteur : on ne redessine rien dessous
             if (!playerHidden) wave.refresh();
             if (!playerHidden || two) {   // deux écrans : rien ne couvre le disque
@@ -370,7 +371,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         root.addView(spaceBottom, new LinearLayout.LayoutParams(-1, 0, 1));
 
         // vitesse, sens · effets, file, bibliothèque (le plus à droite : sous le pouce)
-        LinearLayout bottom = new LinearLayout(this);
+        LinearLayout bottom = new BottomRow(this);
         bottom.setGravity(Gravity.CENTER_VERTICAL);
         bottom.setPadding(dp(24), 0, dp(16), 0);
         speedPill = new TextView(this);
@@ -395,15 +396,18 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         bottom.addView(speedPill, spl);
         revBtn = new IconButton(this, R.drawable.ic_reverse, 22, "Lecture à l'envers");
         revBtn.setOnClickListener(v -> setReverse(!engine.reverse));
+        lyBtn = new IconButton(this, R.drawable.ic_lyrics, 22, "Afficher les paroles");
+        lyBtn.setOnClickListener(v -> toggleLyrics());
+        lyBtn.setOnLongClickListener(v -> { showLyricsMenu(); return true; });
         fxBtn = new IconButton(this, R.drawable.ic_tune, 22, "Couleur du son");
         fxBtn.setOnClickListener(v -> showFx(true));
         queueBtn = new IconButton(this, R.drawable.ic_queue, 22, "File d'attente");
         queueBtn.setOnClickListener(v -> openLibrary(LibraryPanel.T_QUEUE));
-        IconButton libBtn = new IconButton(this, R.drawable.ic_library, 22, "Bibliothèque");
+        IconButton libBtn = bottomLib = new IconButton(this, R.drawable.ic_library, 22, "Bibliothèque");
         libBtn.setOnClickListener(v -> openLibraryFromPlayer());
         // À l'envers reste près de la vitesse, loin de la file : plus d'inversion par erreur
-        bottomKeys = new IconButton[]{revBtn, fxBtn, queueBtn, libBtn};
-        for (IconButton ib : new IconButton[]{revBtn, null, fxBtn, queueBtn, libBtn}) {
+        bottomKeys = new IconButton[]{revBtn, lyBtn, fxBtn, queueBtn, libBtn};
+        for (IconButton ib : new IconButton[]{revBtn, null, lyBtn, fxBtn, queueBtn, libBtn}) {
             if (ib == null) { bottom.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1)); continue; }
             ib.setColor(Style.TEXT2);
             bottom.addView(ib, new LinearLayout.LayoutParams(dp(52), dp(52)));
@@ -418,9 +422,19 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
 
         // le voile du milieu du fond se cale sur le haut du bloc titre (toutes dispositions, avec ou sans disque)
         View.OnLayoutChangeListener place = (v, l, t, r, btm, ol, ot, or, ob) -> {
-            if (!two) backdrop.setContentTop(root.getTop() + infoBlock.getTop() - backdrop.getTop());
+            if (!two && !veilMove.isRunning()) backdrop.setContentTop(veilTop());
         };
         infoBlock.addOnLayoutChangeListener(place);
+
+        // les paroles, à la place du disque (ou des infos, à deux écrans) ; TopFrame les place
+        lyrics = new LyricsView(this, this::seekLyrics);
+        lyrics.setVisibility(View.GONE);
+        lyBox = new LyricsBox(this);
+        lyBox.addView(lyrics);
+        frame.addView(lyBox, new FrameLayout.LayoutParams(-1, -1));
+        lyricsOn = getSharedPreferences("spin", MODE_PRIVATE).getBoolean("lyrics", false);
+        nameLyrics();
+        finder = new LyricsFinder(this);
 
         // panneau des effets
         scrim = new View(this);
@@ -480,6 +494,23 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
     private final class TopFrame extends FrameLayout {
         TopFrame(android.content.Context c) { super(c); }
 
+        /**
+         * Paroles : à un écran, le carré du disque et la place en trop au-dessus ; à deux, la place des infos.
+         * Posées ici, une fois la colonne placée.
+         */
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            if (lyrics.getVisibility() == View.GONE) return;
+            if (two) {
+                int x = discBox.getMeasuredWidth() + dp(8);
+                lyBox.place(x, dp(20), Math.max(0, getWidth() - dp(28) - x), Math.max(0, getHeight() - dp(40)));
+                return;
+            }
+            int top = lyricsTop();
+            lyBox.place(dp(28), top, Math.max(0, getWidth() - dp(56)), Math.max(0, playerRoot.getTop() + infoBlock.getTop() - top));
+            if (!veilMove.isRunning()) backdrop.setContentTop(veilTop());
+        }
+
         @Override protected void onMeasure(int ws, int hs) {
             if (two) {
                 int s = Math.min(MeasureSpec.getSize(ws), MeasureSpec.getSize(hs));
@@ -491,6 +522,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
                 il.leftMargin = s + dp(8);
                 il.rightMargin = dp(28);
                 setShown(info, room);
+                topRoom = room;
                 backdrop.setSide(room ? s : 0);
             }
             super.onMeasure(ws, hs);
@@ -499,7 +531,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
 
     private ViewGroup floorView() {
         if (floor != null) return floor;
-        floor = new DualScreen.Floor(this, dual::focusTop);
+        floor = new DualScreen.Floor(this, () -> { lastTouch = android.os.SystemClock.uptimeMillis(); dual.focusTop(); });
         sheets = new SheetLayer(this);
         floor.addView(sheets, new FrameLayout.LayoutParams(-1, -1));
         floor.setOnApplyWindowInsetsListener((v, ins) -> {
@@ -511,7 +543,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         info = new TopInfo(this);
         topField = new TopField(this, () -> {
             sheets.setCover(topField.covers() ? () -> topField.close(false) : null);
-            info.setCovered(topField.isOpen());
+            coverInfo();
+            if (lyReady && !lyLeaving) lyrics.animate().alpha(topField.isOpen() ? 0f : 1f).setDuration(150).start();
         });
         frame.addView(topField, new FrameLayout.LayoutParams(-1, -1));
         return floor;
@@ -537,6 +570,11 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         }
         lastDialog = null;
         two = on;
+        // elles reviennent tout de suite, à la taille de l'autre écran ; d'ici là, le disque ou les infos
+        dropLyrics();
+        screenShown = true;
+        info.uncover();
+        disc.setVisibility(View.VISIBLE);
 
         LinearLayout root = (LinearLayout) playerRoot;
         ViewGroup from = on ? frame : floor, to = on ? floor : frame;
@@ -546,7 +584,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         if (on) {
             frame.addView(discBox, frame.indexOfChild(backdrop) + 1, new FrameLayout.LayoutParams(1, 1, Gravity.CENTER));
             frame.addView(info, frame.indexOfChild(discBox) + 1, new FrameLayout.LayoutParams(-1, -1));
-            for (View v : new View[]{discBox, disc}) v.setVisibility(View.VISIBLE);
+            discBox.setVisibility(View.VISIBLE);
             cornerLib.setVisibility(View.GONE);
             cornerMore.setVisibility(View.GONE);
         } else {
@@ -574,6 +612,9 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         for (View v : on ? new View[]{playerRoot, library, scrim, fxSheet} : new View[]{playerRoot, scrim, fxSheet, library})
             to.addView(v, on ? at++ : -1, v == fxSheet ? new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM) : new FrameLayout.LayoutParams(-1, -1));
 
+        frame.removeView(lyBox);
+        frame.addView(lyBox, frame.indexOfChild(on ? info : playerRoot) + 1, new FrameLayout.LayoutParams(-1, -1));
+
         banner.setLow(on);
         backdrop.setBare(on);
         library.setTwoScreens(on);
@@ -597,7 +638,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         disc.letGo();
         quitView.removeCallbacks(quitOff);
         quitView.setTag(null);
-        for (View v : new View[]{library, scrim, fxSheet, infoBlock, nextRow, nextText, endRow, stateView, quitView}) {
+        veilMove.cancel();
+        for (View v : new View[]{library, scrim, fxSheet, infoBlock, disc, lyrics, nextRow, nextText, endRow, stateView, quitView}) {
             v.animate().cancel();
             v.setAlpha(1f);
             v.setTranslationY(0);
@@ -757,7 +799,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         playBtn.invalidate();
         backdrop.invalidate();
         if (two) floor.refresh();
-        for (IconButton ib : new IconButton[]{shufBtn, repBtn, revBtn, fxBtn}) ib.invalidate();
+        for (IconButton ib : new IconButton[]{shufBtn, repBtn, revBtn, lyBtn, fxBtn}) ib.invalidate();
     }
 
     private TextView qualityView, hiResView, djView, revChip;
@@ -1385,6 +1427,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         int v = show ? View.VISIBLE : View.INVISIBLE;
         backdrop.setVisibility(two ? View.VISIBLE : v);   // deux écrans : la bibliothèque ne couvre que le bas
         if (playerRoot != null) playerRoot.setVisibility(v);
+        if (!two && lyrics.getVisibility() != View.GONE) lyrics.setVisibility(v);
         if (show) { disc.invalidate(); backdrop.invalidate(); wave.invalidate(); }
     }
 
@@ -1541,6 +1584,10 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         boolean has = !player.queue().isEmpty();
         prevBtn.setEnabled(has);
         nextBtn.setEnabled(has);
+        // sans disque (écran partagé) ou sans place pour les infos, rien où les montrer
+        setShown(lyBtn, two ? topRoom : layoutStep != 8);
+        lyBtn.setEnabled(player.current() != null);
+        lyBtn.setActive(lyricsOn);
         if (engine.speed != lastSpeed) {
             lastSpeed = engine.speed;
             speedPill.setText(String.format(Locale.FRANCE, "%.2f×", engine.speed));
@@ -1783,6 +1830,263 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         }
     }
 
+    // ---------- paroles (paroles.md) ----------
+    private LyricsView lyrics;
+    private LyricsBox lyBox;
+    private LyricsFinder finder;
+    /** Bouton Bibliothèque du bas : cède sa place quand la rangée est trop étroite. */
+    private IconButton bottomLib;
+    /** Paroles demandées (gardé d'un morceau et d'un lancement à l'autre). */
+    private boolean lyricsOn;
+    /** Le disque (un écran) ou les infos (deux écrans) sont montrés ; sinon les paroles, ou rien entre deux morceaux. */
+    private boolean screenShown = true;
+    /** Paroles prêtes et affichées ; en train de s'effacer ; place à droite du disque (deux écrans). */
+    private boolean lyReady, lyLeaving, topRoom;
+    private Track lyTrack;
+    private long lySince;
+    /** L'accord peut être demandé jusqu'à cet instant : seulement juste après un toucher sur le bouton. */
+    private long lyAskUntil;
+    private boolean lyTold, lyWaiting;
+    private long lastTouch;
+    private final android.animation.ValueAnimator veilMove = android.animation.ValueAnimator.ofFloat(0f, 1f);
+    private int veilFrom;
+    { veilMove.setDuration(200); veilMove.addUpdateListener(a -> backdrop.setContentTop(Math.round(veilFrom + (veilTop() - veilFrom) * a.getAnimatedFraction()))); }
+
+    /** Calque des paroles : leur place dépend de la colonne, TopFrame la donne après l'avoir posée. */
+    private final class LyricsBox extends ViewGroup {
+        LyricsBox(android.content.Context c) { super(c); }
+
+        void place(int x, int y, int w, int h) {
+            int g = lyrics.gutter();   // le repère de la croix tient dans la marge, le texte reste à x
+            lyrics.measure(MeasureSpec.makeMeasureSpec(w + g, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
+            lyrics.layout(x - g, y, x + w, y + h);
+        }
+
+        @Override protected void onMeasure(int ws, int hs) { setMeasuredDimension(MeasureSpec.getSize(ws), MeasureSpec.getSize(hs)); }
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {}
+    }
+
+    /** Rangée du bas : si elle ne tient pas (petit écran, grande police), la Bibliothèque reste seulement en haut. */
+    private final class BottomRow extends LinearLayout {
+        BottomRow(android.content.Context c) { super(c); }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            int u = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            speedPill.measure(u, u);
+            int need = getPaddingLeft() + getPaddingRight() + speedPill.getMeasuredWidth() + dp(4);
+            for (IconButton ib : bottomKeys) if (ib == bottomLib || ib.getVisibility() != GONE) need += ib.getLayoutParams().width;
+            setShown(bottomLib, need <= MeasureSpec.getSize(ws));
+            super.onMeasure(ws, hs);
+        }
+    }
+
+    /** Haut des paroles à un écran (px) : sous la barre du haut, ou sous les boutons posés sur les coins du disque. */
+    private int lyricsTop() {
+        return playerRoot.getTop() + (compactTop ? discBox.getTop() + dp(48) : spaceTop.getTop());
+    }
+
+    /** Où se cale le voile du milieu : en haut des paroles, ou du titre. */
+    private int veilTop() {
+        return (screenShown ? playerRoot.getTop() + infoBlock.getTop() : lyricsTop()) - backdrop.getTop();
+    }
+
+    private void toggleLyrics() {
+        lyAskUntil = lyricsOn ? 0 : android.os.SystemClock.uptimeMillis() + 5000;
+        setLyrics(!lyricsOn);
+        if (!lyricsOn) return;
+        // masquées pour ce morceau : le bouton répond quand même
+        if (LyricsFinder.hidden(this, player.current())) wave.flash("Pas de paroles pour ce morceau", 2000);
+    }
+
+    private void setLyrics(boolean on) {
+        if (lyricsOn == on) return;
+        lyricsOn = on;
+        getSharedPreferences("spin", MODE_PRIVATE).edit().putBoolean("lyrics", on).apply();
+        nameLyrics();
+        lyTold = false;
+        if (!on) {
+            endWait();
+            // une recherche abandonnée ou en échec sera refaite ; un résultat reste, pour réafficher aussitôt
+            if (finder.state == LyricsFinder.SEARCHING || finder.state == LyricsFinder.ERROR) finder.drop();
+        }
+        refreshLyrics();
+    }
+
+    private void nameLyrics() { lyBtn.setContentDescription(lyricsOn ? "Masquer les paroles" : "Afficher les paroles"); }
+
+    /** Ligne touchée : même règles que l'onde pour une partie pas encore chargée. */
+    private void seekLyrics(long ms) {
+        engine.seekToward(ms / 1000.0 * AudioEngine.SR);
+        wave.invalidate();
+    }
+
+    /** Appelé à chaque tour : suit le morceau, lance la recherche, montre ce qu'il y a à montrer. */
+    private void refreshLyrics() {
+        long now = android.os.SystemClock.uptimeMillis();
+        Track t = player.current();
+        if (t != lyTrack) {
+            // même morceau relu depuis la file : rien ne change
+            boolean same = t != null && lyTrack != null && t.key().equals(lyTrack.key());
+            lyTrack = t;
+            if (!same) {
+                lySince = now;
+                lyTold = false;
+                lyAskUntil = 0;
+                endWait();
+                finder.drop();
+            }
+        }
+        boolean room = two ? topRoom : layoutStep != 8, hidden = lyricsOn && LyricsFinder.hidden(this, t);
+        boolean want = lyricsOn && t != null && room && !hidden;
+        // après 1 s sur le morceau, et seulement si l'on voit le lecteur : passer vite n'envoie rien
+        if (want && finder.state == LyricsFinder.IDLE && now - lySince >= 1000 && (two || !playerHidden)) finder.start(t);
+        if (want && finder.state != LyricsFinder.IDLE) tellLyrics(now);
+
+        Lyrics l = want ? finder.lyrics : null;
+        Lyrics cur = lyrics.lyrics();
+        // un texte déjà lu à la main ne cède pas sa place à une version synchronisée
+        if (l != null && cur != null && l != cur && lyrics.moved() && finder.lyrics != null && !lyLeaving && !cur.synced && curTrack == t) l = cur;
+        if (cur != null && l != cur && !lyLeaving) {
+            lyLeaving = true;
+            lyrics.setKeepScreenOn(false);
+            lyrics.animate().cancel();
+            lyrics.animate().alpha(0f).setDuration(curTrack != t ? 100 : 200).withEndAction(this::dropLyrics).start();
+        } else if (cur == null && l != null) {
+            curTrack = t;
+            lyReady = false;
+            lyrics.setAlpha(0f);
+            lyrics.setVisibility(playerHidden && !two ? View.INVISIBLE : View.VISIBLE);
+            lyrics.setTextSize(two ? 24 : 22);
+            lyrics.set(l, () -> {
+                lyReady = true;
+                if (!two || !topField.isOpen()) lyrics.animate().alpha(1f).setDuration(200).start();
+            });
+        }
+        // on attend encore : l'écran reste tel qu'il est, disque ou place vide, 500 ms de recherche au plus
+        boolean waiting = want && l == null && (finder.state == LyricsFinder.IDLE || finder.state == LyricsFinder.SEARCHING && now - finder.startedAt < 500);
+        boolean screen = l != null ? screenShown && !lyReady : !waiting || screenShown;
+        if (screen != screenShown) showScreen(screen);
+
+        boolean lit = lyReady && !lyLeaving;
+        Tape tp = engine.tape();
+        if (lit && tp != null && tp.track == t && lyrics.getVisibility() == View.VISIBLE)
+            lyrics.update(lyricsPos() * 1000.0 / AudioEngine.SR, player.playing(), engine.scrubbing);
+        lyrics.setKeepScreenOn(lit && player.playing() && now - lastTouch < 10 * 60_000);
+    }
+
+    private double lyPos;
+    private long lyPosAt;
+
+    /**
+     * Position lue, continue : le moteur l'avance par paquets de son (jusqu'à 0,1 s selon l'appareil), on compte
+     * le temps passé depuis le dernier, plus un demi-tour d'horloge.
+     */
+    private double lyricsPos() {
+        double p = engine.pos;
+        long now = System.nanoTime();
+        if (p != lyPos) { lyPos = p; lyPosAt = now; }
+        if (!player.playing() || engine.scrubbing) return p;
+        double s = Math.min(0.12, (now - lyPosAt) / 1e9) + 0.016;
+        return Math.max(0, p + s * AudioEngine.SR * (engine.reverse ? -engine.speed : engine.speed));
+    }
+
+    /** Morceau des paroles posées dans la vue. */
+    private Track curTrack;
+
+    private void dropLyrics() {
+        lyrics.animate().cancel();
+        lyrics.clear();
+        lyrics.setVisibility(View.GONE);
+        lyLeaving = lyReady = false;
+        curTrack = null;
+    }
+
+    /** Le disque ou les infos reviennent, ou laissent la place : fondu de 200 ms, rien d'autre ne bouge. */
+    private void showScreen(boolean on) {
+        screenShown = on;
+        coverInfo();
+        if (two) return;
+        disc.animate().cancel();
+        if (on) { disc.setVisibility(View.VISIBLE); disc.animate().alpha(1f).setDuration(200).withEndAction(null).start(); }
+        else disc.animate().alpha(0f).setDuration(200).withEndAction(() -> disc.setVisibility(View.INVISIBLE)).start();
+        veilFrom = backdrop.contentTop();
+        veilMove.start();
+    }
+
+    /** Pas deux textes l'un sur l'autre : les infos s'effacent sous le champ du haut et sous les paroles. */
+    private void coverInfo() { if (info != null) info.setCovered(topField.isOpen() || !screenShown); }
+
+    private void endWait() {
+        if (lyWaiting) wave.flash(null, 0);
+        lyWaiting = false;
+    }
+
+    /** Le mot bref au centre de l'onde, une fois par recherche ; ou la feuille d'accord. */
+    private void tellLyrics(long now) {
+        if (finder.state == LyricsFinder.SEARCHING) {
+            if (!lyWaiting && finder.lyrics == null && now - finder.startedAt >= 500) {
+                lyWaiting = true;
+                wave.flash("Recherche des paroles…", 60_000);
+            }
+            if (finder.lyrics != null) endWait();
+            return;
+        }
+        endWait();
+        if (lyTold) return;
+        lyTold = true;
+        Track t = finder.track;
+        boolean known = t.title != null && !t.title.trim().isEmpty() && t.artist != null && !t.artist.trim().isEmpty();
+        boolean ask = now < lyAskUntil && known && LyricsFinder.unasked(this) && !(finder.lyrics != null && finder.lyrics.synced);
+        lyAskUntil = 0;
+        if (ask) { askOnline(); return; }
+        if (finder.state == LyricsFinder.NONE) wave.flash("Pas de paroles pour ce morceau", 2000);
+        else if (finder.state == LyricsFinder.INSTRUMENTAL) wave.flash("Morceau instrumental", 2000);
+        else if (finder.state == LyricsFinder.ERROR) wave.flash("Paroles indisponibles pour l'instant", 2000);
+    }
+
+    /** Rien n'est envoyé à LRCLIB avant ce choix ; fermer sans choisir ne le fait pas. */
+    private void askOnline() {
+        new Sheet(this).title("Chercher les paroles en ligne ?", "Spin peut les demander à LRCLIB, un service gratuit. Il lui envoie le titre, l'artiste, l'album et la durée du morceau.")
+                .add(R.drawable.ic_lyrics, "Chercher en ligne", "À couper quand vous voulez : ⋮ › Paroles", this::goOnline)
+                .add(R.drawable.ic_close, "Non merci", "Fichiers et serveurs seulement", () -> LyricsFinder.setOnline(this, false))
+                .show();
+    }
+
+    private void goOnline() {
+        LyricsFinder.setOnline(this, true);
+        if (finder.lyrics != null && finder.lyrics.synced) return;   // rien de mieux à trouver
+        finder.drop();   // « rien trouvé » ne valait que pour les fichiers et les serveurs
+        if (lyricsOn) searchAgain(false);
+    }
+
+    /** Recherche refaite pour le morceau en cours, paroles affichées ; forget : oublie aussi « introuvable ». */
+    private void searchAgain(boolean forget) {
+        setLyrics(true);
+        lyTold = false;
+        Track t = player.current();
+        if (t == null || LyricsFinder.hidden(this, t)) return;
+        if (forget) finder.again(t);
+        else finder.start(t);
+    }
+
+    private void showLyricsMenu() {
+        Track t = player.current();
+        boolean hidden = LyricsFinder.hidden(this, t), online = LyricsFinder.online(this);
+        Lyrics l = finder.lyrics;
+        String src = l != null && !hidden ? ("fichier".equals(l.source) ? "Fichier" : l.source) : hidden ? "Masquées pour ce morceau" : "Aucune pour ce morceau";
+        new Sheet(this).title("Paroles", src)
+                .addIf(l != null && !hidden, R.drawable.ic_close, "Masquer pour ce morceau", null, () -> LyricsFinder.setHidden(this, t, true))
+                .addIf(hidden, R.drawable.ic_lyrics, "Afficher à nouveau", null, () -> { LyricsFinder.setHidden(this, t, false); setLyrics(true); })
+                .addIf(t != null && !hidden, R.drawable.ic_refresh, "Chercher à nouveau", null, () -> searchAgain(true))
+                .add(R.drawable.ic_search, "Recherche en ligne", online ? "Activée · LRCLIB" : "Désactivée", () -> {
+                    if (online) LyricsFinder.setOnline(this, false);
+                    else if (!LyricsFinder.agreed(this)) askOnline();
+                    else goOnline();
+                }).show();
+    }
+
+    @Override public void onUserInteraction() { lastTouch = android.os.SystemClock.uptimeMillis(); }
+
     // ---------- menu ----------
     @Override
     public void showMenu() {
@@ -1802,6 +2106,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
                     showFx(true);
                 })
                 .addIf(two, R.drawable.ic_two_screens, "Deux écrans", "Vinyle en haut, commandes en bas", () -> dual.setWanted(false))
+                .add(R.drawable.ic_lyrics, "Paroles", null, this::showLyricsMenu)
                 .add(R.drawable.ic_dj, "Lancer un DJ", player.dj >= 0 ? "En cours : " + DJ.NAMES[player.dj] : "Il choisit les morceaux pour vous", () -> library.djMenu(player.current()))
                 // réglages d'apparence : la bibliothèque se ferme d'abord, on voit le lecteur pendant l'essai
                 .add(R.drawable.ic_backdrop, "Fond", Style.BACKDROP_NAMES[Style.backdropMode(this)], () -> { seePlayer.run(); showBackdrops(); })
@@ -2009,6 +2314,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         }
         if (library.getVisibility() == View.VISIBLE) { library.back(); return; }
         if (fxSheet.getVisibility() == View.VISIBLE) { showFx(false); return; }
+        if (!two && !screenShown) { setLyrics(false); return; }   // un écran : Retour ramène d'abord le disque
         // pas de sortie par accident : il faut appuyer deux fois
         long now = System.currentTimeMillis();
         if (now - backAt > 2000) { backAt = now; if (two) showQuit(); else toast(QUIT); return; }
@@ -2018,6 +2324,7 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
     /** À l'écran : la sortie audio est prête et l'horloge du lecteur tourne. */
     private void wake() {
         visible = true;
+        lastTouch = android.os.SystemClock.uptimeMillis();
         engine.startOutput();
         h.removeCallbacks(tick);
         h.post(tick);

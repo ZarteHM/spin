@@ -24,6 +24,7 @@ Une spec par écran ou fonctionnalité, écrite par le sous-agent designer : `<n
 | `son-vinyle.md` | 37, 38 | bruits de vraie platine gravés dans le sillon, doigt sur le disque, préréglages vinyle, rotation affichée à 100°/s |
 | `deux-ecrans.md` | 39 à 43 | consoles à deux écrans (AYN Thor) : vinyle et infos en haut, commandes et bibliothèque en bas, saisie en haut |
 | `scratch.md` | 45 | scratcher au doigt : disque retenu, va-et-vient ou recherche, son du geste (complète `lecteur-scrub.md` et `son-vinyle.md` §4) |
+| `paroles.md` | 46 | paroles synchronisées : bouton, affichage à un et deux écrans, sources, accord pour LRCLIB, textes de confidentialité |
 
 ## Éléments communs (définis une fois, réutilisés)
 
@@ -34,7 +35,7 @@ Une spec par écran ou fonctionnalité, écrite par le sous-agent designer : `<n
 - `Sheet.live()` (feuille d'aperçu sans voile) : `lecteur-reglages.md` §3.
 - `UndoBar` (bandeau d'annulation) : `navigation-mineurs.md` N-E15.
 - Nouvelles icônes 24 dp : `ic_collapse`, `ic_backdrop`, `ic_lights`, `ic_fluid`, `ic_info` ; `ic_shuffle_on`, `ic_repeat_on` (`android-auto.md`) ;
-  `ic_two_screens` (`deux-ecrans.md`).
+  `ic_two_screens` (`deux-ecrans.md`) ; `ic_lyrics` (`paroles.md`).
 - Champ du haut (saisie de texte à deux écrans) : `deux-ecrans.md` §6.
 
 ## Ordre conseillé entre les specs

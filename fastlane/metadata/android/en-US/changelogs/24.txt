@@ -1,0 +1,1 @@
+Lyrics now follow the music, even while you scratch: tap the Lyrics button at the bottom of the player, then tap a line to jump to it. They come from your .lrc files, the track itself, Jellyfin or Plex, and from LRCLIB only if you agree. In the library, Back returns you to where you were in Albums, Artists, Genres and Playlists.

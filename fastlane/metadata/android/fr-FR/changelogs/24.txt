@@ -1,0 +1,1 @@
+Les paroles avancent avec la musique, même quand vous scratchez : bouton Paroles en bas du lecteur, touchez une ligne pour vous y placer. Elles viennent de vos fichiers .lrc, du morceau, de Jellyfin ou de Plex, et de LRCLIB seulement si vous l'acceptez. Dans la bibliothèque, Retour ramène à l'endroit où vous étiez dans Albums, Artistes, Genres et Listes.
