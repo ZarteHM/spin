@@ -102,6 +102,14 @@ final class Sheet {
         return this;
     }
 
+    /** Choix parmi plusieurs : icône, titre et sous-titre ; le choix en cours est à l'accent. */
+    Sheet choice(int icon, String t, String sub, boolean checked, Runnable r) {
+        Item it = new Item(icon, t, sub, r);
+        it.checked = checked;
+        items.add(it);
+        return this;
+    }
+
     private int dp(float v) { return Math.round(v * d); }
 
     void show() {

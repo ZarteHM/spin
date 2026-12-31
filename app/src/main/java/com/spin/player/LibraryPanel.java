@@ -50,6 +50,8 @@ final class LibraryPanel extends LinearLayout {
         void addFolder();
         void rescan();
         void toast(String s);
+        /** Deux écrans : une feuille est posée par-dessus la bibliothèque. */
+        boolean covered();
         void openUrl(String url);
         void showMenu();
         /** Deux écrans : ouvre le champ du haut pour cette saisie, ou le referme. */
@@ -62,12 +64,16 @@ final class LibraryPanel extends LinearLayout {
     /** Écran Sources (dossiers et serveurs) : hors des onglets. */
     static final int T_SOURCES = 7;
 
-    /** Affichages : grandes pochettes (2 colonnes, 3 avec deux écrans), petites (3, ou 5), liste. */
-    static final int V_LARGE = 0, V_SMALL = 1, V_LIST = 2;
+    /** Affichages : grandes pochettes (2 colonnes, 3 avec deux écrans), petites (3, ou 5), liste, étagère (albums). */
+    static final int V_LARGE = 0, V_SMALL = 1, V_LIST = 2, V_SHELF = 3;
 
     /** Une ligne (ou une case de grille). */
     static final class Row {
         String title, sub, right, cover, number;
+        /** Album : sa clé, qui choisit la planche de l'étagère. */
+        String key;
+        /** Album : date d'ajout du morceau qui donne la pochette (tri par couleur). */
+        long added;
         int icon;
         boolean action, current, round, warn, section;
         /** Action qui détruit (texte et icône en Style.DANGER) ; separator : 24 dp d'espace puis un trait. */
@@ -113,6 +119,8 @@ final class LibraryPanel extends LinearLayout {
         Runnable emptyRun;
         Runnable reload;
         boolean grid;
+        /** Onglet Albums : ligne de tri en tête, tri par couleur possible. */
+        boolean sortable;
         /** Affichage réglable (clé de préférence) ; null : fixe. */
         String viewKey;
         int viewDefault = V_LARGE;
@@ -276,11 +284,38 @@ final class LibraryPanel extends LinearLayout {
     private void cycleView() {
         Page p = top();
         if (p.viewKey == null) return;
-        int m = (viewMode(p) + 1) % 3;
-        getContext().getSharedPreferences("spin", Context.MODE_PRIVATE).edit().putInt("view_" + p.viewKey, m).apply();
-        host.toast(m == V_LARGE ? "Grandes pochettes" : m == V_SMALL ? "Petites pochettes" : "Liste");
+        int old = viewMode(p);
+        // les albums ont l'étagère en plus, entre les petites pochettes et la liste
+        int m = !"albums".equals(p.viewKey) ? (old + 1) % 3
+                : old == V_LARGE ? V_SMALL : old == V_SMALL ? V_SHELF : old == V_SHELF ? V_LIST : V_LARGE;
+        reflow(() -> getContext().getSharedPreferences("spin", Context.MODE_PRIVATE).edit().putInt("view_" + p.viewKey, m).apply());
+        host.toast(viewName(m));
         updateViewBtn();
+    }
+
+    private static String viewName(int m) {
+        return m == V_LARGE ? "Grandes pochettes" : m == V_SMALL ? "Petites pochettes" : m == V_SHELF ? "Étagère" : "Liste";
+    }
+
+    /** Refait les lignes après un changement de disposition : le premier album visible reste en haut. */
+    private void reflow(Runnable change) {
+        keep();
+        int first = keptPos, off = keptOff;
+        kept = false;
+        Row at = rowAt(shown, first);
+        Row[] under = new Row[stack.size()];
+        for (int i = 0; i < under.length - 1; i++) under[i] = rowAt(lines(stack.get(i), sought(stack.get(i))), stack.get(i).pos);
+        change.run();
+        for (int i = 0; i < under.length - 1; i++) stack.get(i).pos = lineOf(lines(stack.get(i), sought(stack.get(i))), under[i], stack.get(i).pos);
         filter();
+        list.setSelectionFromTop(lineOf(shown, at, first), at == null ? off : 0);
+    }
+
+    /** Étagère : 3 colonnes, 5 avec deux écrans ; 2 et 3 en grande police ou sous 300 dp de large. */
+    private int shelfCols() {
+        int w = list.getWidth() > 0 ? list.getWidth() : dp(getResources().getConfiguration().screenWidthDp);
+        boolean narrow = getResources().getConfiguration().fontScale >= 1.3f || w < dp(300);
+        return two ? (narrow ? 3 : 5) : narrow ? 2 : 3;
     }
 
     private void updateViewBtn() {
@@ -289,7 +324,9 @@ final class LibraryPanel extends LinearLayout {
         viewBtn.setVisibility(on ? VISIBLE : GONE);
         if (on) {
             int m = viewMode(p);
-            viewBtn.setIcon(m == V_LARGE ? R.drawable.ic_grid : m == V_SMALL ? R.drawable.ic_grid_small : R.drawable.ic_list);
+            viewBtn.setIcon(m == V_LARGE ? R.drawable.ic_grid : m == V_SMALL ? R.drawable.ic_grid_small
+                    : m == V_SHELF ? R.drawable.ic_shelf : R.drawable.ic_list);
+            viewBtn.setContentDescription("Affichage : " + viewName(m));
         }
     }
 
@@ -311,6 +348,17 @@ final class LibraryPanel extends LinearLayout {
     private final List<TextView> tabViews = new ArrayList<>();
     private final Adapter adapter = new Adapter();
     private List<Object> shown = new ArrayList<>();
+    /** Les lignes affichées sont celles de l’étagère, avec ce nombre de colonnes. */
+    private boolean shelf;
+    /** Albums triés par couleur : lecture en fond, instantané qui range la page, et ce qui la retient. */
+    private boolean sortColor, readLater, touching, scrolling;
+    private final CoverColors reader = new CoverColors();
+    private java.util.Map<String, CoverColors.Entry> colors;
+    private int colorsRevision, colorTotal;
+    private long lastApply;
+    private List<Row> colorRows;
+    private TextView sortStatus;
+    private int shelfColsShown;
     private int tab = T_HOME, prevTab = -1;
     /** Ouverte depuis le lecteur : Retour sur la première page de la pile referme la bibliothèque. */
     private boolean fromPlayer;
@@ -335,6 +383,8 @@ final class LibraryPanel extends LinearLayout {
         setOrientation(VERTICAL);
         setBackgroundColor(Style.BG);
         setClickable(true);
+        sortColor = c.getSharedPreferences("spin", Context.MODE_PRIVATE).getInt("sort_albums", 0) == 1;
+        if (sortColor) CoverColors.preload(c);
 
         // barre du haut
         LinearLayout top = new LinearLayout(c);
@@ -435,6 +485,17 @@ final class LibraryPanel extends LinearLayout {
         list.setPadding(0, dp(4), 0, dp(12));
         list.setVerticalScrollBarEnabled(false);
         list.setOverScrollMode(OVER_SCROLL_NEVER);
+        // fenêtre redimensionnée : l'étagère peut changer de nombre de colonnes
+        list.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol && shelf && shelfColsShown != shelfCols()) h.post(() -> { if (shelf) reflow(() -> {}); });
+        });
+        list.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(android.widget.AbsListView v, int state) {
+                scrolling = state != SCROLL_STATE_IDLE;
+                if (!scrolling) h.post(applyColors);   // de retour en haut : le nouvel ordre s'applique
+            }
+            @Override public void onScroll(android.widget.AbsListView v, int first, int visible, int total) {}
+        });
         content.addView(list, new FrameLayout.LayoutParams(-1, -1));
 
         emptyBox = new LinearLayout(c);
@@ -513,7 +574,11 @@ final class LibraryPanel extends LinearLayout {
         markTab(t);
         revealTab();
         stack.clear();
+        failed.clear();   // pochettes de serveur non lues : on les redemande
+        // à l'ouverture de l'onglet, on range d'après tout ce qui est connu
+        if (t == T_ALBUMS && sortColor) takeColors();
         push(rootPage(t));
+        if (t == T_ALBUMS) readColors();
     }
 
     /** Onglet souligné, sans changer de page. */
@@ -602,6 +667,7 @@ final class LibraryPanel extends LinearLayout {
             }
             render();
             list.setSelectionFromTop(p.pos, p.off);
+            h.post(applyColors);
             return true;
         }
         if (atRoot() && tab == T_SOURCES && prevTab >= 0) { showTab(prevTab); return true; }
@@ -622,6 +688,7 @@ final class LibraryPanel extends LinearLayout {
             stack.add(rootPage(tab));
             render(false);
             list.setSelectionFromTop(first, topY);
+            if (tab == T_ALBUMS) { readColors(); h.post(applyColors); }
             return;
         }
         Page p = top();
@@ -719,7 +786,7 @@ final class LibraryPanel extends LinearLayout {
     /** Lignes d'une page pour cette recherche (en-tête, lignes, rangées de la grille). */
     private List<Object> lines(Page p, String q) {
         List<Row> rows = new ArrayList<>();
-        for (Row r : p.rows) {
+        for (Row r : p.sortable && sortColor ? byColor(p.rows) : p.rows) {
             if (r.carousel != null) {
                 if (q.isEmpty()) rows.add(r);
                 else for (Row x : r.carousel) if (x.carouselStyle == 0 && (fold(x.title).contains(q) || fold(x.sub).contains(q))) rows.add(x);
@@ -729,9 +796,10 @@ final class LibraryPanel extends LinearLayout {
         }
         List<Object> out = new ArrayList<>();
         if (p.header != null && q.isEmpty() && (!p.rows.isEmpty() || p.header.state != 0)) out.add(p.header);
+        if (p.sortable && q.isEmpty() && !p.rows.isEmpty()) out.add(SORT_LINE);
         int mode = viewMode(p);
         if (mode != V_LIST) {
-            int cols = mode == V_LARGE ? (two ? 3 : 2) : two ? 5 : 3;
+            int cols = mode == V_SHELF ? shelfCols() : mode == V_LARGE ? (two ? 3 : 2) : two ? 5 : 3;
             List<Row> cells = new ArrayList<>();
             for (Row r : rows) {
                 if (r.action || r.section || r.carousel != null) {
@@ -751,6 +819,8 @@ final class LibraryPanel extends LinearLayout {
         String q = fold(search.getText().toString().trim());
         List<Object> out = lines(p, q);
         shown = out;
+        shelf = viewMode(p) == V_SHELF;
+        if (shelf) shelfColsShown = shelfCols();
         adapter.notifyDataSetChanged();
         boolean noRows = out.isEmpty() && p.form == null;
         emptyBox.setVisibility(noRows ? VISIBLE : GONE);
@@ -793,7 +863,11 @@ final class LibraryPanel extends LinearLayout {
             }
             case T_HOME: return homePage();
             case T_PLAYLISTS: return playlistsPage();
-            case T_ALBUMS: return albumsPage("Albums", Library.albums(getContext()), null);
+            case T_ALBUMS: {
+                Page p = albumsPage("Albums", Library.albums(getContext()), null);
+                p.sortable = true;
+                return p;
+            }
             case T_ARTISTS: return groupsPage("Artistes", Library.artists(getContext()), true);
             case T_GENRES: {
                 Page p = groupsPage("Genres", Library.genres(getContext()), false);
@@ -1436,6 +1510,8 @@ final class LibraryPanel extends LinearLayout {
             r.title = g.name;
             r.sub = g.artist != null ? g.artist : "";
             r.cover = coverKey(g.tracks.get(0));
+            r.key = g.key;
+            r.added = g.tracks.get(0).added;
             r.click = () -> push(albumPage(whole ? wholeAlbum(g) : g));
             r.longClick = () -> albumMenu(whole ? wholeAlbum(g) : g, false);
             p.rows.add(r);
@@ -1731,6 +1807,7 @@ final class LibraryPanel extends LinearLayout {
     /** L'index des serveurs a avancé ou changé : on met à jour la page affichée. */
     void indexChanged() {
         if (stack.isEmpty()) return;
+        failed.clear();   // le serveur a répondu
         if (atRoot()) { if (tab != T_QUEUE) refresh(); return; }
         // dans la pile : elle est gardée, la page du haut est rechargée sur place
         Page p = top();
@@ -2180,10 +2257,12 @@ final class LibraryPanel extends LinearLayout {
         @Override public int getCount() { return shown.size(); }
         @Override public Object getItem(int i) { return shown.get(i); }
         @Override public long getItemId(int i) { return i; }
-        @Override public int getViewTypeCount() { return 6; }
+        @Override public int getViewTypeCount() { return 8; }
         @Override public int getItemViewType(int i) {
             Object o = shown.get(i);
             if (o instanceof Header) return 0;
+            if (o == SORT_LINE) return 7;
+            if (o instanceof Row[] && shelf) return 6;
             if (o instanceof Row[]) {   // 2 ou 3 colonnes, 3 ou 5 avec deux écrans
                 int n = ((Row[]) o).length;
                 return n == 5 ? 5 : n == 3 ? 3 : 2;
@@ -2196,6 +2275,8 @@ final class LibraryPanel extends LinearLayout {
         public View getView(int i, View v, ViewGroup parent) {
             Object o = shown.get(i);
             if (o instanceof Header) return headerView((Header) o);
+            if (o == SORT_LINE) return sortLine();
+            if (o instanceof Row[] && shelf) return shelfView((Row[]) o, v, parent.getWidth());
             if (o instanceof Row[]) return gridView((Row[]) o, v, parent.getWidth());
             if (((Row) o).carousel != null) return carouselView((Row) o);
             return rowView((Row) o, v);
@@ -2419,6 +2500,215 @@ final class LibraryPanel extends LinearLayout {
             cell.setOnLongClickListener(r.longClick != null ? x -> { r.longClick.run(); return true; } : null);
         }
         return line;
+    }
+
+    private View shelfView(Row[] cells, View v, int parentW) {
+        ShelfRow line = v instanceof ShelfRow && ((ShelfRow) v).getChildCount() == cells.length
+                ? (ShelfRow) v : new ShelfRow(getContext(), cells.length);
+        line.fit(parentW);
+        line.setVariant(cells[0].key != null ? cells[0].key.hashCode() : 0);
+        for (int k = 0; k < cells.length; k++) {
+            ShelfRow.Cell cell = line.cell(k);
+            Row r = cells[k];
+            cell.settle();
+            if (r == null) {
+                cell.setVisibility(INVISIBLE);
+                cell.art.setTag(null);
+                cell.setOnClickListener(null);
+                cell.setOnLongClickListener(null);
+                cell.setClickable(false);
+                continue;
+            }
+            cell.setVisibility(VISIBLE);
+            showArt(cell.art, r.cover, line.side() > 240 ? 400 : 240, R.drawable.ic_album);
+            cell.title.setText(r.title);
+            cell.title.setTextColor(r.current ? Style.accentInk : Style.TEXT);
+            cell.sub.setText(r.sub == null ? "" : r.sub);
+            cell.setContentDescription(r.sub == null || r.sub.isEmpty() ? r.title : r.title + ", " + r.sub);
+            cell.setBackground(Style.ripple(null, dp(8)));
+            cell.setOnClickListener(x -> { hideKeyboard(); if (r.click != null) r.click.run(); });
+            cell.setOnLongClickListener(r.longClick != null ? x -> { r.longClick.run(); return true; } : null);
+        }
+        return line;
+    }
+
+    // ---------- tri des albums ----------
+    private static final Object SORT_LINE = new Object();
+
+    /** Les albums rangés d'après l'instantané des couleurs ; à égalité, l'ordre par nom reste. */
+    private List<Row> byColor(List<Row> rows) {
+        if (colors == null) takeColors();
+        List<Row> l = new ArrayList<>(rows);
+        java.util.Collections.sort(l, (a, b) -> Integer.compare(CoverColors.code(colors, a.cover, a.added),
+                CoverColors.code(colors, b.cover, b.added)));
+        return l;
+    }
+
+    private void takeColors() {
+        colorsRevision = CoverColors.revision();
+        colors = CoverColors.snapshot(getContext());
+    }
+
+    /** Lit en fond les pochettes encore inconnues de l'onglet Albums ; seulement avec le tri par couleur. */
+    private void readColors() {
+        if (!sortColor) return;
+        if (!stack.isEmpty() && stack.get(0).sortable) colorRows = stack.get(0).rows;
+        if (colorRows == null) return;
+        if (getWindowVisibility() != VISIBLE) { readLater = true; return; }
+        readLater = false;
+        List<CoverColors.Job> jobs = new ArrayList<>();
+        colorTotal = 0;
+        for (Row r : colorRows) {
+            if (r.cover == null) continue;
+            colorTotal++;
+            jobs.add(new CoverColors.Job(r.cover, r.added));
+        }
+        boolean was = reader.running();
+        reader.read(getContext(), jobs, failed, () -> h.post(() -> {
+            updateSortStatus();
+            showRecovered();
+            h.post(applyColors);
+        }));
+        if (!was) lastApply = 0;
+        h.removeCallbacks(colorTick);
+        h.postDelayed(colorTick, 500);
+        updateSortStatus();
+    }
+
+    /** Pendant la lecture : l'avancement, et le rangement 1 s après le début puis toutes les 5 s au plus. */
+    private final Runnable colorTick = new Runnable() {
+        @Override public void run() {
+            updateSortStatus();
+            showRecovered();
+            if (!reader.running()) return;
+            long now = android.os.SystemClock.uptimeMillis();
+            if (lastApply == 0 ? now - reader.startedAt() >= 1000 : now - lastApply >= 5000) applyColors.run();
+            h.postDelayed(this, 500);
+        }
+    };
+
+    /** Serveur revenu : les cases restées grises redemandent leur pochette, sans changer de place. */
+    private void showRecovered() {
+        if (!touching && !scrolling && reader.takeRecovered()) adapter.notifyDataSetChanged();
+    }
+
+    /** Range à nouveau, seulement si rien ne risque de sauter sous le doigt. */
+    private final Runnable applyColors = this::applyColors;
+
+    private void applyColors() {
+        if (!sortColor || !atRoot() || tab != T_ALBUMS || colorsRevision == CoverColors.revision()) return;
+        if (search.getText().length() > 0 || touching || scrolling) return;
+        View first = list.getChildAt(0);
+        if (first != null && (list.getFirstVisiblePosition() > 0 || first.getTop() < list.getPaddingTop())) return;
+        if (!list.isInTouchMode() && list.hasFocus()) return;   // un album est choisi à la manette
+        if (two ? host.covered() : isShown() && !hasWindowFocus()) return;   // une feuille ou un dialogue est ouvert
+        lastApply = android.os.SystemClock.uptimeMillis();
+        takeColors();
+        filter();
+        list.setSelection(0);
+    }
+
+    /** Avancement, ou ce qui reste à lire quand le serveur répondra ; null : rien à dire. */
+    private String sortStatusText() {
+        if (!sortColor) return null;
+        if (reader.running()) {
+            if (android.os.SystemClock.uptimeMillis() - reader.startedAt() < 800) return null;
+            int done = Math.max(0, colorTotal - reader.left() - reader.failed());
+            return String.format(Locale.FRANCE, "Lecture des couleurs : %,d sur %,d", done, colorTotal);
+        }
+        int n = reader.failed();
+        return n == 0 ? null : String.format(Locale.FRANCE, "%,d %s à lire quand le serveur répondra", n, n > 1 ? "pochettes" : "pochette");
+    }
+
+    private void updateSortStatus() {
+        if (sortStatus == null) return;
+        String s = sortStatusText();
+        sortStatus.setVisibility(s == null ? GONE : VISIBLE);
+        if (s != null && !s.contentEquals(sortStatus.getText())) sortStatus.setText(s);
+    }
+
+    private View sortLine() {
+        Context c = getContext();
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(48));
+        row.setBackground(new android.graphics.drawable.InsetDrawable(Style.ripple(null, dp(14)), dp(8), 0, dp(8), 0));
+        row.setPadding(dp(16), dp(6), dp(16), dp(6));
+        ImageView ic = new ImageView(c);
+        Drawable dr = c.getDrawable(R.drawable.ic_sort).mutate();
+        dr.setTint(Style.TEXT2);
+        ic.setImageDrawable(dr);
+        LayoutParams il = new LayoutParams(dp(18), dp(18));
+        il.rightMargin = dp(8);
+        row.addView(ic, il);
+        LinearLayout txt = new LinearLayout(c);
+        txt.setOrientation(VERTICAL);
+        TextView t = new TextView(c);
+        android.text.SpannableString label = new android.text.SpannableString(sortColor ? "Triés par couleur ▾" : "Triés par nom ▾");
+        label.setSpan(new android.text.style.ForegroundColorSpan(Style.TEXT3), label.length() - 1, label.length(), 0);
+        t.setText(label);
+        t.setTextSize(13);
+        t.setTypeface(Style.medium());
+        t.setTextColor(Style.TEXT2);
+        txt.addView(t);
+        sortStatus = new TextView(c);
+        sortStatus.setTextSize(12);
+        sortStatus.setTypeface(Style.regular());
+        sortStatus.setTextColor(Style.TEXT3);
+        txt.addView(sortStatus);
+        updateSortStatus();
+        row.addView(txt, new LayoutParams(0, -2, 1));
+        row.setOnClickListener(v -> sortSheet());
+        return row;
+    }
+
+    private void sortSheet() {
+        hideKeyboard();
+        new Sheet(getContext()).title("Trier les albums", null)
+                .choice(R.drawable.ic_album, "Par nom", "De A à Z", !sortColor, () -> setSort(false))
+                .choice(R.drawable.ic_palette, "Par couleur", "D'après la pochette : du rouge au rose, puis les clairs et les sombres",
+                        sortColor, () -> setSort(true))
+                .show();
+    }
+
+    private void setSort(boolean color) {
+        getContext().getSharedPreferences("spin", Context.MODE_PRIVATE).edit().putInt("sort_albums", color ? 1 : 0).apply();
+        sortColor = color;
+        readLater = false;
+        if (color) takeColors();
+        else {
+            h.removeCallbacks(colorTick);
+            reader.stop(getContext());
+        }
+        filter();
+        list.setSelection(0);
+        list.setAlpha(0f);
+        list.animate().alpha(1f).setDuration(180).start();
+        if (color) readColors();
+    }
+
+    /** Appli plus à l'écran : la lecture s'arrête et reprendra là où elle en était. */
+    @Override protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility == VISIBLE) {
+            if (readLater) h.post(this::readColors);
+        } else if (reader != null && reader.running()) {
+            readLater = true;
+            h.removeCallbacks(colorTick);
+            reader.stop(getContext());
+        }
+    }
+
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus) h.post(applyColors);   // feuille refermée
+    }
+
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        int a = e.getActionMasked();
+        if (a == android.view.MotionEvent.ACTION_DOWN) touching = true;
+        else if (a == android.view.MotionEvent.ACTION_UP || a == android.view.MotionEvent.ACTION_CANCEL) touching = false;
+        return super.dispatchTouchEvent(e);
     }
 
     private View carouselView(Row row) {

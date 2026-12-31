@@ -156,6 +156,41 @@ final class Art {
         return out;
     }
 
+    /** Tri par couleur : groupes après les couleurs et les neutres. */
+    static final int NO_COVER = 2 << 16, NOT_READ = 3 << 16;
+
+    /**
+     * Rang d'une pochette dans le tri par couleur (petit d'abord) : en couleur, par tranche de teinte (rouge
+     * en premier) puis de la plus claire à la plus sombre ; neutre (moins de 15 % de pixels colorés), après,
+     * du plus clair au plus sombre.
+     */
+    static int sortCode(Bitmap src) {
+        Bitmap s = Bitmap.createScaledBitmap(src.copy(Bitmap.Config.ARGB_8888, false), 32, 32, true);
+        int[] px = new int[32 * 32];
+        s.getPixels(px, 0, 32, 0, 0, 32, 32);
+        float[] weight = new float[24];
+        float[] hsv = new float[3];
+        int colored = 0;
+        double light = 0;
+        for (int c : px) {
+            light += Style.luminance(c);
+            Color.colorToHSV(c, hsv);
+            if (hsv[2] < 0.18f || hsv[1] < 0.25f) continue;
+            colored++;
+            weight[(int) ((hsv[0] + 7.5f) % 360 / 15f) % 24] += hsv[1] * hsv[1] * (0.4f + hsv[2]);
+        }
+        // luminance moyenne ramenée à l'échelle de l'œil (0 à 255)
+        int dark = 255 - Color.red(Style.gray(light / px.length));
+        if (colored < px.length * 0.15f) return (1 << 16) | dark;
+        int best = 0;
+        float bw = -1;
+        for (int i = 0; i < 24; i++) {
+            float wv = weight[i] + 0.5f * (weight[(i + 23) % 24] + weight[(i + 1) % 24]);
+            if (wv > bw) { bw = wv; best = i; }
+        }
+        return (best << 8) | dark;
+    }
+
     /** Les neutres de la palette. */
     static final int BLACK = 0xFF16161A, WHITE = 0xFFECECEF, GRAY = 0xFF8E8E98;
 

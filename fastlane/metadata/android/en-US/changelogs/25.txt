@@ -1,0 +1,1 @@
+New in the library: the Shelf view puts your albums on wooden shelves, and you can sort them by cover colour.

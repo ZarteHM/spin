@@ -675,6 +675,8 @@ public class MainActivity extends Activity implements LibraryPanel.Host, Sheet.S
         decor.setSystemUiVisibility(on ? cur | f : cur & ~f);
     }
 
+    @Override public boolean covered() { return sheets != null && sheets.isOpen(); }
+
     @Override public SheetLayer sheets() {
         if (!two) return null;
         topField.close(false);   // un menu ouvert depuis les résultats : la saisie est finie

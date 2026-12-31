@@ -25,6 +25,7 @@ Une spec par écran ou fonctionnalité, écrite par le sous-agent designer : `<n
 | `deux-ecrans.md` | 39 à 43 | consoles à deux écrans (AYN Thor) : vinyle et infos en haut, commandes et bibliothèque en bas, saisie en haut |
 | `scratch.md` | 45 | scratcher au doigt : disque retenu, va-et-vient ou recherche, son du geste (complète `lecteur-scrub.md` et `son-vinyle.md` §4) |
 | `paroles.md` | 46 | paroles synchronisées : bouton, affichage à un et deux écrans, sources, accord pour LRCLIB, textes de confidentialité |
+| `bibliotheque-etagere.md` | à numéroter (A à F) | affichage « Étagère » des albums, tri par couleur de pochette |
 
 ## Éléments communs (définis une fois, réutilisés)
 

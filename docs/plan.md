@@ -86,6 +86,15 @@ Demande de l'utilisatrice (2026-12-24) : une version pour les consoles à deux �
 | 46 | Paroles synchronisées : fichier (.lrc à côté, balises), Jellyfin, Plex, puis LRCLIB en ligne avec accord ; affichage à un et deux écrans, toucher une ligne pour s'y placer | designer → développeur → testeur | fait (validé avec réserves, `docs/tests/paroles.md`), pré-version 4.4 ; à juger sur la Thor, Jellyfin et Plex jamais essayés | critères de la spec ; rien n'est envoyé en ligne sans accord ; PRIVACY.md et README à jour ; `assembleGithubDebug` passe | `docs/design/paroles.md` |
 | 47 | Suites de la 4.4 : place dans Albums perdue au changement d'onglet ou en fermant une recherche (à confirmer par l'utilisatrice) ; voile gris de la croix dans les listes de la bibliothèque ; message « pas de paroles » aussi en haut à deux écrans ; dire que la recherche en ligne est coupée après « Non merci » ; décalage réglable des paroles (Bluetooth) | designer → développeur | à faire | à préciser | `docs/tests/paroles.md` |
 
+Demande de l'utilisatrice (2026-12-30) : deux idées tirées d'un site de collection de vinyles.
+
+| # | Tâche | Rôle | Statut | Critère de fin | Spec |
+|---|-------|------|--------|----------------|------|
+| 48 | Albums en « Étagère » : pochettes posées sur des planches, quatrième affichage | designer → développeur → testeur | fait (validé, `docs/tests/bibliotheque-etagere.md`) ; bois et fluidité à juger sur la Thor | critères de la spec ; les trois affichages existants inchangés ; `assembleGithubDebug` passe | `docs/design/bibliotheque-etagere.md` |
+| 49 | Albums triés par couleur de pochette | designer → développeur → testeur | fait (validé, `docs/tests/bibliotheque-etagere.md`) ; Plex, grande bibliothèque de serveur et deux écrans non testés | critères de la spec ; pas de blocage sur une grande bibliothèque ; `assembleGithubDebug` passe | `docs/design/bibliotheque-etagere.md` |
+| 50 | Suites des 48-49 (ergonomie) : en grande police l'artiste se détache de son album ; ordre qui change en haut de liste au moment de viser ; ligne de tri qui décale les pochettes en grandissant ; message « quand le serveur répondra » sur jeton expiré ou erreur 500 | designer → développeur | à faire | points traités ou écartés avec raison | `docs/design/bibliotheque-etagere.md` |
+| 51 | Après « Lire » sur la page d'un artiste, la bibliothèque rouverte depuis le lecteur a la flèche Retour sans bouton Accueil | développeur | à faire | les onglets sont atteignables depuis cette page | `docs/design/navigation-retour.md` |
+
 ## Décisions
 
 - 2026-12-20 : audit du lecteur fait à la lecture du code uniquement (pas de build ni d'émulateur sur ce poste). 13 vérifications à faire sur téléphone, listées à la fin du rapport.
@@ -120,3 +129,4 @@ Demande de l'utilisatrice (2026-12-24) : une version pour les consoles à deux �
 - 2026-12-24 (tâches 44 et 46) : l'utilisatrice demande que la place dans Albums soit corrigée dans la 4.4 (premier point de la tâche 44 ; les deux autres restent à faire), et que la 4.4 parte en pré-version dès que le test est bon.
 - 2026-12-24 (tâche 46) : v4.4 publiée en pré-version à la demande de l'utilisatrice ; elle remplace la 4.3 pour l'essai sur la Thor.
 - 2026-12-24 (tâches 41 à 46) : l'utilisatrice répond que la 4.4 marche et demande la version finale. v4.4 passée en version complète (`releases/latest`) ; la mise à jour intégrée la propose depuis la 4.1. Paroles Jellyfin et Plex toujours non vérifiées.
+- 2026-12-31 (tâches 48-49) : v4.5 publiée en **pré-version** à la demande de l'utilisatrice, pour essai sur sa Thor. Affichage Étagère et tri par couleur, vus sur émulateur seulement.

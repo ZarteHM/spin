@@ -102,7 +102,12 @@ Formats : tout ce qu'Android sait décoder (MP3, AAC/M4A, FLAC, OGG, Opus, WAV�
 - Couleur du son ouvert depuis la bibliothèque : le fermer ramène à la bibliothèque.
 - **Accueil** : les DJ, les albums récemment écoutés, ajoutés récemment, vos listes, et des albums à redécouvrir.
 - **Affichages** (bouton en haut) : grandes pochettes, petites pochettes ou liste, réglable pour les albums,
-  les artistes, les genres et les listes.
+  les artistes, les genres et les listes. Les albums ont en plus l'**Étagère** : les pochettes posées comme des
+  disques sur des planches de bois sombre.
+- **Tri des albums** (ligne « Triés par nom » en tête de l'onglet Albums) : par nom, ou **par couleur** de
+  pochette, du rouge au rose, puis les pochettes claires et sombres, et enfin les albums sans pochette. Spin lit
+  les couleurs en fond la première fois, puis les garde sur le téléphone. Pour les serveurs, les pochettes
+  manquantes sont demandées en petit à votre serveur, y compris en données mobiles.
 - Artiste ou genre : la grille de ses albums, avec Lire et Aléatoire.
 - Page d'album : grande pochette, Lire, Aléatoire, morceaux numérotés. Le nom de l'artiste, sous le titre,
   ouvre sa page.

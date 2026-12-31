@@ -25,6 +25,8 @@ final class Style {
     static final int TEXT3 = 0x66F4F4F6;
     static final int LINE = 0x14FFFFFF;
     static final int MINT = 0xFF7CF2C2;
+    /** Étagère : noyer très sombre (dessus, chant), arête et veines claires, veines sombres et nœuds. */
+    static final int WOOD_TOP = 0xFF3B2A21, WOOD_FRONT = 0xFF241913, WOOD_LIGHT = 0x2EFFE2C4, WOOD_DARK = 0x40000000;
     /** Ombre portée des textes posés sur le fond animé. */
     static final int SHADOW = 0x66000000;
     /** Noir du voile de lisibilité (son opacité est réglée au dessin). */
