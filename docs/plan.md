@@ -90,7 +90,7 @@ Demande de l'utilisatrice (2026-12-30) : deux idées tirées d'un site de collec
 
 | # | Tâche | Rôle | Statut | Critère de fin | Spec |
 |---|-------|------|--------|----------------|------|
-| 48 | Albums en « Étagère » : pochettes posées sur des planches, quatrième affichage | designer → développeur → testeur | fait (validé, `docs/tests/bibliotheque-etagere.md`) ; bois et fluidité à juger sur la Thor | critères de la spec ; les trois affichages existants inchangés ; `assembleGithubDebug` passe | `docs/design/bibliotheque-etagere.md` |
+| 48 | Albums en « Étagère » : pochettes posées sur des planches, quatrième affichage | designer → développeur → testeur | fait (validé, `docs/tests/bibliotheque-etagere.md`) ; 4.5 essayée par l’utilisatrice : ça marche | critères de la spec ; les trois affichages existants inchangés ; `assembleGithubDebug` passe | `docs/design/bibliotheque-etagere.md` |
 | 49 | Albums triés par couleur de pochette | designer → développeur → testeur | fait (validé, `docs/tests/bibliotheque-etagere.md`) ; Plex, grande bibliothèque de serveur et deux écrans non testés | critères de la spec ; pas de blocage sur une grande bibliothèque ; `assembleGithubDebug` passe | `docs/design/bibliotheque-etagere.md` |
 | 50 | Suites des 48-49 (ergonomie) : en grande police l'artiste se détache de son album ; ordre qui change en haut de liste au moment de viser ; ligne de tri qui décale les pochettes en grandissant ; message « quand le serveur répondra » sur jeton expiré ou erreur 500 | designer → développeur | à faire | points traités ou écartés avec raison | `docs/design/bibliotheque-etagere.md` |
 | 51 | Après « Lire » sur la page d'un artiste, la bibliothèque rouverte depuis le lecteur a la flèche Retour sans bouton Accueil | développeur | à faire | les onglets sont atteignables depuis cette page | `docs/design/navigation-retour.md` |
@@ -130,3 +130,4 @@ Demande de l'utilisatrice (2026-12-30) : deux idées tirées d'un site de collec
 - 2026-12-24 (tâche 46) : v4.4 publiée en pré-version à la demande de l'utilisatrice ; elle remplace la 4.3 pour l'essai sur la Thor.
 - 2026-12-24 (tâches 41 à 46) : l'utilisatrice répond que la 4.4 marche et demande la version finale. v4.4 passée en version complète (`releases/latest`) ; la mise à jour intégrée la propose depuis la 4.1. Paroles Jellyfin et Plex toujours non vérifiées.
 - 2026-12-31 (tâches 48-49) : v4.5 publiée en **pré-version** à la demande de l'utilisatrice, pour essai sur sa Thor. Affichage Étagère et tri par couleur, vus sur émulateur seulement.
+- 2026-12-31 (tâches 48-49) : l'utilisatrice répond que la 4.5 marche. v4.5 passée en version complète (`releases/latest`).
