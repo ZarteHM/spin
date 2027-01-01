@@ -105,12 +105,14 @@ final class Player implements AudioEngine.Listener {
     /** Lance un DJ : à partir de seed (null = au hasard), puis la file se prolonge toute seule. */
     synchronized void startDj(int mode, Track seed) {
         List<Track> first = new ArrayList<>();
-        if (seed == null) {
+        // Faces B et Nouveautés : le premier morceau vient aussi de leur groupe
+        boolean filtered = mode == DJ.FACES_B || mode == DJ.NOUVEAUTES;
+        if (seed == null && !filtered) {
             List<Track> all = Library.everything(app);
             if (!all.isEmpty()) seed = all.get((int) (Math.random() * all.size()));
         }
         if (seed != null) first.add(seed);
-        first.addAll(DJ.pick(app, mode, seed, first, 5));
+        first.addAll(DJ.pick(app, mode, seed, first, 6 - first.size()));
         if (first.isEmpty()) { message = "La bibliothèque est vide"; return; }
         queue.clear();
         queue.addAll(first);

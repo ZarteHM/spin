@@ -987,7 +987,10 @@ final class LibraryPanel extends LinearLayout {
 
     private void startDj(int mode, Track seed) {
         player.startDj(mode, seed);
-        if (player.dj == mode) { host.toast("DJ « " + DJ.NAMES[mode] + " » aux platines"); host.close(); }
+        if (player.dj != mode) return;
+        String notice = DJ.notice(getContext(), mode); // repli : il remplace l'annonce habituelle
+        host.toast(notice != null ? notice : "DJ « " + DJ.NAMES[mode] + " » aux platines");
+        host.close();
     }
 
     private void askName(String title, String initial, java.util.function.Consumer<String> done) {
@@ -1061,7 +1064,7 @@ final class LibraryPanel extends LinearLayout {
         return r;
     }
 
-    private static final int[] DJ_TINTS = {0xFF7CF2C2, 0xFF7FB2FF, 0xFFFFB45C, 0xFFC79BFF, 0xFFFF7A90};
+    private static final int[] DJ_TINTS = {0xFF7CF2C2, 0xFF7FB2FF, 0xFFFFB45C, 0xFFC79BFF, 0xFFFF7A90, 0xFFFF7A59, 0xFFD4E86A};
 
     private Page homePage() {
         Context c = getContext();
@@ -2718,6 +2721,8 @@ final class LibraryPanel extends LinearLayout {
         hs.setPadding(dp(14), dp(4), dp(14), dp(8));
         LinearLayout line = new LinearLayout(getContext());
         boolean dj = row.carouselStyle == 1;
+        // cartes DJ plus larges quand la police est agrandie
+        float scale = Math.max(1f, Math.min(1.3f, getResources().getConfiguration().fontScale));
         for (Row r : row.carousel) {
             LinearLayout cell = new LinearLayout(getContext());
             cell.setOrientation(VERTICAL);
@@ -2739,6 +2744,8 @@ final class LibraryPanel extends LinearLayout {
                 t.setTextSize(16);
                 t.setTypeface(Style.bold());
                 t.setTextColor(Style.TEXT);
+                t.setMaxLines(2);
+                t.setEllipsize(TextUtils.TruncateAt.END);
                 LayoutParams tl = new LayoutParams(-1, -2);
                 tl.topMargin = dp(18);
                 cell.addView(t, tl);
@@ -2749,7 +2756,9 @@ final class LibraryPanel extends LinearLayout {
                 sb.setEllipsize(TextUtils.TruncateAt.END);
                 sb.setTextColor(r.current ? r.tint : Style.TEXT2);
                 cell.addView(sb);
-                LayoutParams cl = new LayoutParams(dp(168), dp(150));
+                // 150 dp au moins ; toutes les cartes prennent la hauteur de la plus haute
+                cell.setMinimumHeight(dp(150));
+                LayoutParams cl = new LayoutParams(dp(Math.round(156 * scale)), -1);
                 cl.rightMargin = dp(10);
                 line.addView(cell, cl);
             } else {

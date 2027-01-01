@@ -153,6 +153,8 @@ Tout est calculé sur le téléphone, à partir des genres, des artistes et de v
 - **Souvenirs** : vos morceaux les plus écoutés, pas entendus depuis longtemps.
 - **Plongée** : tout un artiste, puis ceux qui lui ressemblent.
 - **Grand mélange** : n'importe quoi, sans jamais répéter un artiste.
+- **Faces B** : chez les artistes que vous aimez (un J'aime ou quelques écoutes), les morceaux presque jamais écoutés.
+- **Nouveautés** : ce qui est arrivé récemment dans votre bibliothèque (pour les fichiers, d'après leur date).
 
 On les lance depuis l'Accueil, le menu ⋮ ou le menu d'un morceau. La pastille « DJ » du lecteur permet de
 changer de DJ ou de l'arrêter ; lire un album à la main l'arrête aussi.
